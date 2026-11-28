@@ -111,7 +111,8 @@ class RemotePlayHost(QWidget):
             if not os.path.exists(path):
                 self.status.setText(f"ما لقيت PS Remote Play في: {path}")
                 return
-            self._proc = subprocess.Popen([path], cwd=os.path.dirname(path))
+            start_like_user(path)
+            self._proc = None
         self.status.setText("جاري تشغيل Remote Play …")
         self._tries = 0
         self._poll.start()
@@ -136,10 +137,7 @@ class RemotePlayHost(QWidget):
     def _try_embed(self) -> None:
         self._tries += 1
         title = self.cfg.get("window_title", "PS Remote Play")
-        if self._proc and self._proc.poll() is None and find_window_by_pid(self._proc.pid, "Microsoft .NET Framework"):
-            self._poll.stop()
-            self.status.setText("⚠️ برنامج سوني طاح عند التشغيل — سكّره وجرّب مرة ثانية")
-            return
+        dismiss_sony_error()
         h = largest_window(title)
         if h and self._settled(h):
             self._poll.stop()
@@ -181,6 +179,7 @@ class RemotePlayHost(QWidget):
         """Keep Sony's window inside us. Sony sometimes rebuilds/pops out its window (e.g. when the
         stream starts), so every 2 s grab whatever its current main window is."""
         title = self.cfg.get("window_title", "PS Remote Play")
+        dismiss_sony_error()
         h = self.source_hwnd()
         host = int(self.native.winId())
         if h and user32.GetParent(h) != host:
@@ -252,6 +251,79 @@ def largest_window(title: str) -> int | None:
 
 
 SETTLE_SECONDS = 3.0
+
+_FOREIGN_ENV = ("CLAUDE", "ANTHROPIC", "GIT_", "NODE_", "PYTHON", "QT_", "COMPLUS_", "DOTNET_", "__COMPAT")
+
+
+def start_like_user(path: str) -> None:
+    """Start Sony's Remote Play exactly like a double-click: through Windows Explorer (outside our
+    process tree / job) and with a clean environment. Falls back to a clean direct start."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith(_FOREIGN_ENV) and k not in ("NoDefaultCurrentDirectoryInExePath", "CLAUDECODE")}
+    try:
+        subprocess.Popen(["explorer.exe", path], env=env, cwd=os.path.dirname(path))
+        return
+    except OSError:
+        pass
+    flags = 0x01000000 | 0x00000008  # CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS
+    try:
+        subprocess.Popen([path], cwd=os.path.dirname(path), env=env, creationflags=flags)
+    except OSError:
+        subprocess.Popen([path], cwd=os.path.dirname(path), env=env)
+
+
+def dismiss_sony_error() -> bool:
+    """Sony's Remote Play sometimes shows a .NET 'NullReferenceException' box while starting and works
+    fine after 'Continue'. Press 'Continue' for the user so they never see it."""
+    from ctypes import wintypes
+
+    from capture import window_title
+    pressed = False
+    dialogs: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def top(h, _):
+        if user32.IsWindowVisible(h) and window_title(h) == "Microsoft .NET Framework":
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            if _exe_name(pid.value).lower() == "remoteplay.exe":
+                dialogs.append(h)
+        return True
+
+    user32.EnumWindows(top, 0)
+    for dlg in dialogs:
+        buttons: list[tuple[int, str]] = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def child(h, _):
+            cls = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(h, cls, 64)
+            if "BUTTON" in cls.value.upper():
+                buttons.append((h, window_title(h)))
+            return True
+
+        user32.EnumChildWindows(dlg, child, 0)
+        for h, text in buttons:
+            if "متابعة" in text or "continue" in text.lower():
+                user32.PostMessageW(h, 0x00F5, 0, 0)  # BM_CLICK
+                pressed = True
+                break
+    return pressed
+
+
+def _exe_name(pid: int) -> str:
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(520)
+        size = ctypes.c_ulong(520)
+        if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return os.path.basename(buf.value)
+        return ""
+    finally:
+        k32.CloseHandle(h)
 
 
 def sony_running() -> bool:
