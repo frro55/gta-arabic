@@ -16,15 +16,15 @@
       ],
       "display": {
         "rect": [
-          0.1517,
-          0.7651,
+          0.15,
+          0.78,
           0.7,
           0.16
         ],
-        "fontSize": 14,
+        "fontSize": 32,
         "color": "#FFFFFF",
         "bgColor": "#000000",
-        "bgOpacity": 1.0
+        "bgOpacity": 0.6
       }
     },
     "notification": {

@@ -33,6 +33,7 @@ class Bridge(QObject):
     discovered = Signal(list)
     ocr_status = Signal(str)
     ocr_text = Signal(str, str, object)
+    translated = Signal(str, str, str)
 
 
 def page(*widgets: QWidget, scroll: bool = True) -> QWidget:
@@ -119,7 +120,10 @@ class MainWindow(QWidget):
             on_status=self.bridge.ocr_status.emit,
             on_text=lambda r, t, c: self.bridge.ocr_text.emit(r, t, c),
             hwnd_provider=self.rp_host.capture_hwnd,
+            send=self.client.send,
+            on_translation=lambda r, en, ar: self.bridge.translated.emit(r, en, ar),
         )
+        self.bridge.translated.connect(self._on_translated)
         self._load_region_controls("dialogue")
         if self.cfg["tv_ip"]:
             self._connect()
@@ -467,7 +471,23 @@ class MainWindow(QWidget):
         )
         if text:
             self.rp_host.ocr_line.setText("📝 " + text)
-            self.ocr_out.append(text)
+
+    def _on_translated(self, region: str, en: str, ar: str) -> None:
+        self.ocr_out.append(f"{en}\n→ {ar}\n")
+        self.rp_host.ocr_line.setText(f"📝 {en}   →   {ar}")
+
+    def changeEvent(self, e) -> None:  # noqa: N802
+        # A minimized window is not drawn, so nothing could be read. While translating,
+        # send the window behind the others instead of minimizing it.
+        from PySide6.QtCore import QEvent
+        if e.type() == QEvent.WindowStateChange and self.isMinimized() and self.worker.running:
+            QTimer.singleShot(0, self._send_to_back)
+        super().changeEvent(e)
+
+    def _send_to_back(self) -> None:
+        import ctypes
+        self.showNormal()
+        ctypes.windll.user32.SetWindowPos(int(self.winId()), 1, 0, 0, 0, 0, 0x13)  # HWND_BOTTOM, no move/size/activate
 
     def closeEvent(self, e) -> None:  # noqa: N802
         config.save(self.cfg)

@@ -1,4 +1,4 @@
-websockets>=13
+﻿websockets>=13
 PySide6-Essentials>=6.8
 numpy
 opencv-python-headless
