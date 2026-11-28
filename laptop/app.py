@@ -45,6 +45,7 @@ class Bridge(QObject):
     ocr_status = Signal(str)
     ocr_text = Signal(str, str, object, object)
     translated = Signal(str, str, str)
+    tr_test = Signal(str)
 
 
 def inspector_page(*widgets) -> QWidget:
@@ -95,6 +96,7 @@ class MainWindow(QWidget):
 
         # ---- sidebar ----
         side = QWidget()
+        self.side = side
         side.setObjectName("Sidebar")
         side.setAttribute(Qt.WA_StyledBackground, True)
         side.setFixedWidth(200)
@@ -132,6 +134,11 @@ class MainWindow(QWidget):
         self.start_btn.setObjectName("Primary")
         self.start_btn.setCursor(Qt.PointingHandCursor)
         self.start_btn.clicked.connect(self._toggle_ocr)
+        self.focus_btn = QPushButton("⛶ تكبير اللعبة")
+        self.focus_btn.setCheckable(True)
+        self.focus_btn.setToolTip("يخفي اللوحات ويكبّر صورة اللعبة — القراءة تصير أدق")
+        self.focus_btn.toggled.connect(self._toggle_focus)
+        self.rp_host.layout().itemAt(0).layout().addWidget(self.focus_btn)
         self.rp_host.layout().itemAt(0).layout().addWidget(self.start_btn)
         sc.addWidget(self.rp_host, 1)
         self.live_line = QLabel("")
@@ -189,10 +196,63 @@ class MainWindow(QWidget):
         self.log.setPlaceholderText("الترجمات بتطلع هنا أول بأول…")
         log_card = Card()
         log_card.add_widget(self.log, margins=(10, 10, 10, 10))
+        tcfg = self.cfg["translator"]
+        self.tr_backend = Segmented([("gemini", "Gemini (ذكي)"), ("google", "Google (حرفي)")])
+        self.tr_backend.set_current(tcfg.get("backend", "google"))
+        self.tr_backend.changed.connect(self._set_backend)
+        self.tr_key = QLineEdit(tcfg.get("gemini_key", ""))
+        self.tr_key.setEchoMode(QLineEdit.Password)
+        self.tr_key.setLayoutDirection(Qt.LeftToRight)
+        self.tr_key.setPlaceholderText("الصق مفتاح Gemini هنا")
+        self.tr_key.editingFinished.connect(self._set_gemini_key)
+        get_key = QLabel('<a href="https://aistudio.google.com/apikey">خذ مفتاح مجاني من Google AI Studio</a>')
+        get_key.setOpenExternalLinks(True)
+        get_key.setObjectName("Secondary")
+        test_btn = QPushButton("جرّب المترجم")
+        test_btn.clicked.connect(self._test_translator)
+        self.tr_result = QLabel("")
+        self.tr_result.setWordWrap(True)
+        tr_card = Card()
+        tr_card.add_row(row("المترجم", self.tr_backend))
+        tr_card.add_widget(self.tr_key)
+        tr_card.add_widget(get_key, margins=(16, 0, 16, 8))
+        tr_card.add_widget(hbox(test_btn, self.tr_result))
+        self.bridge.tr_test.connect(self.tr_result.setText)
         return inspector_page(
             title_block("الحالة", "شغّل اللعبة واضغط «ابدأ الترجمة»."),
-            status, None, section_header("آخر الترجمات"), log_card,
+            status, None, section_header("المترجم"), tr_card,
+            None, section_header("آخر الترجمات"), log_card,
         )
+
+    def _set_backend(self, b: str) -> None:
+        self.cfg["translator"]["backend"] = b
+        if b == "gemini":
+            self._set_gemini_key()
+        self._save_timer.start()
+
+    def _set_gemini_key(self) -> None:
+        key = self.tr_key.text().strip()
+        if key != self.cfg["translator"].get("gemini_key"):
+            self.cfg["translator"]["gemini_key"] = key
+            self.cfg["translator"]["gemini_model"] = ""  # pick again for the new key
+        self._save_timer.start()
+
+    def _test_translator(self) -> None:
+        self._set_gemini_key()
+        self.tr_result.setText("جاري الترجمة…")
+        sample = "Can't get enough, can you? Come on, homie, let's roll!"
+
+        def work():
+            from translator import make_backend
+            try:
+                b = make_backend(self.cfg)
+                if b.name == "gemini" and not self.cfg["translator"].get("gemini_model"):
+                    self.cfg["translator"]["gemini_model"] = b.model
+                ar = b.translate(sample, [])
+                self.bridge.tr_test.emit(f"✅ ({b.name}) {ar}")
+            except Exception as e:  # noqa: BLE001
+                self.bridge.tr_test.emit(f"❌ ما زبط: {e}")
+        threading.Thread(target=work, daemon=True).start()
 
     def _region_segment(self) -> Segmented:
         seg = Segmented([(k, v) for k, v in REGION_NAMES.items()])
@@ -467,6 +527,17 @@ class MainWindow(QWidget):
     def _on_translated(self, region: str, en: str, ar: str) -> None:
         self.log.append(f"<div dir='ltr' style='color:gray'>{en}</div><div dir='rtl'><b>{ar}</b></div><br>")
         self.live_line.setText(ar)
+
+    def _toggle_focus(self, on: bool) -> None:
+        """Bigger stream = sharper text for the reader."""
+        self.side.setVisible(not on)
+        self.inspector.setVisible(not on)
+        self.focus_btn.setText("↙ رجّع اللوحات" if on else "⛶ تكبير اللعبة")
+        if on:
+            self.overlay.set_mode("none")
+        else:
+            self._show_section(self.inspector.currentIndex())
+        QTimer.singleShot(50, self.rp_host.native.fit)
 
     # ================= window =================
     def moveEvent(self, e) -> None:  # noqa: N802

@@ -53,6 +53,7 @@ class OcrWorker:
         self._thread: threading.Thread | None = None
         self._pool = ThreadPoolExecutor(max_workers=1)
         self._translator: Translator | None = None
+        self._translator_sig = ""
 
     @property
     def running(self) -> bool:
@@ -71,12 +72,16 @@ class OcrWorker:
     # --- translation (off the capture thread) ---
     def _translate_and_send(self, region: str, en: str) -> None:
         try:
-            if self._translator is None:
+            sig = repr(self.cfg.get("translator"))
+            if self._translator is None or sig != self._translator_sig:
                 self._translator = Translator(self.cfg)
+                self._translator_sig = sig
             ar, _cached = self._translator.translate(en)
         except Exception as e:  # noqa: BLE001
             self.on_status(f"🟡 الترجمة فشلت: {type(e).__name__}")
             return
+        if self._translator.last_error:
+            self.on_status("🟡 Gemini ما رد — استخدمت Google مؤقتاً")
         if ar:
             self.send(config.update_message(self.cfg, region, ar))
             self.on_translation(region, en, ar)

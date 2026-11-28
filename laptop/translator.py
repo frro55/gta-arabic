@@ -1,27 +1,94 @@
 """English -> Arabic translation with a SQLite cache. Pluggable backends:
-  google (default, free) | deepl (free API key) | claude (API key)."""
+  google (free, literal) | gemini (free API key, natural + context) | deepl (key) | claude (key, paid).
+AI backends fall back to Google automatically on any error (rate limit, no internet...)."""
 from __future__ import annotations
 
 import json
 import sqlite3
 import threading
+import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 
 from config import BASE_DIR
 
 UA = {"User-Agent": "Mozilla/5.0"}
 
+SYSTEM_PROMPT = (
+    "You translate English video-game subtitles from Grand Theft Auto into natural, casual Arabic "
+    "as a Saudi gamer would say it (light Gulf colloquial, never stiff formal MSA). "
+    "Translate the meaning and tone, not word by word: slang, jokes, insults and idioms should sound natural. "
+    "Keep character names and place names as they are (written in Arabic letters is fine, e.g. Franklin -> فرانكلين). "
+    "Keep it short like a subtitle. Fix obvious OCR typos silently. "
+    "Reply with the Arabic translation of the NEW line only - no quotes, no notes."
+)
+
+
+def _http_json(url: str, body: dict | None = None, headers: dict | None = None, timeout: float = 10):
+    data = json.dumps(body).encode() if body is not None else None
+    h = {"content-type": "application/json", **UA, **(headers or {})}
+    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
 
 class GoogleFree:
     name = "google"
 
-    def translate(self, text: str) -> str:
+    def translate(self, text: str, context: list[str]) -> str:  # noqa: ARG002
         url = ("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q="
                + urllib.parse.quote(text))
         with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=8) as r:
             data = json.loads(r.read().decode("utf-8"))
         return "".join(part[0] for part in data[0] if part and part[0]).strip()
+
+
+class Gemini:
+    name = "gemini"
+    BASE = "https://generativelanguage.googleapis.com/v1beta"
+
+    def __init__(self, key: str, model: str = ""):
+        self.key = key
+        self.model = model or self.pick_model(key)
+
+    @classmethod
+    def pick_model(cls, key: str) -> str:
+        """Newest 'flash' model the key can use (free tier friendly)."""
+        try:
+            data = _http_json(f"{cls.BASE}/models?key={urllib.parse.quote(key)}&pageSize=200")
+            names = [m["name"].split("/")[-1] for m in data.get("models", [])
+                     if "generateContent" in m.get("supportedGenerationMethods", [])]
+            flash = [n for n in names if "flash" in n and "lite" not in n and "image" not in n
+                     and "tts" not in n and "live" not in n and "exp" not in n and "preview" not in n]
+            flash = flash or [n for n in names if "flash" in n]
+            if flash:
+                return sorted(flash, reverse=True)[0]
+        except Exception:  # noqa: BLE001
+            pass
+        return "gemini-2.5-flash"
+
+    def translate(self, text: str, context: list[str]) -> str:
+        prompt = ""
+        if context:
+            prompt += "Previous lines (for context only):\n" + "\n".join(f"- {c}" for c in context) + "\n\n"
+        prompt += f"NEW line:\n{text}"
+        body = {
+            "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 300,
+                                 "thinkingConfig": {"thinkingBudget": 0}},
+        }
+        url = f"{self.BASE}/models/{self.model}:generateContent?key={urllib.parse.quote(self.key)}"
+        try:
+            data = _http_json(url, body, timeout=12)
+        except urllib.error.HTTPError as e:
+            if e.code == 400:  # model may not accept thinkingConfig -> retry without it
+                body["generationConfig"].pop("thinkingConfig", None)
+                data = _http_json(url, body, timeout=12)
+            else:
+                raise
+        parts = data["candidates"][0]["content"]["parts"]
+        return "".join(p.get("text", "") for p in parts).strip().strip('"«»')
 
 
 class DeepLFree:
@@ -30,8 +97,9 @@ class DeepLFree:
     def __init__(self, key: str):
         self.key = key
 
-    def translate(self, text: str) -> str:
-        body = urllib.parse.urlencode({"text": text, "source_lang": "EN", "target_lang": "AR"}).encode()
+    def translate(self, text: str, context: list[str]) -> str:
+        body = urllib.parse.urlencode({"text": text, "source_lang": "EN", "target_lang": "AR",
+                                       "context": " ".join(context)}).encode()
         req = urllib.request.Request("https://api-free.deepl.com/v2/translate", data=body,
                                      headers={"Authorization": f"DeepL-Auth-Key {self.key}"})
         with urllib.request.urlopen(req, timeout=10) as r:
@@ -45,23 +113,20 @@ class ClaudeApi:
         self.key = key
         self.model = model
 
-    def translate(self, text: str) -> str:
-        body = json.dumps({
-            "model": self.model,
-            "max_tokens": 400,
-            "system": "Translate GTA game subtitles from English to natural Saudi-friendly Arabic. "
-                      "Keep character names as-is. Reply with the translation only.",
-            "messages": [{"role": "user", "content": text}],
-        }).encode()
-        req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=body, headers={
-            "x-api-key": self.key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
-        with urllib.request.urlopen(req, timeout=20) as r:
-            return json.loads(r.read().decode("utf-8"))["content"][0]["text"].strip()
+    def translate(self, text: str, context: list[str]) -> str:
+        prompt = ("Previous lines:\n" + "\n".join(context) + "\n\n" if context else "") + f"NEW line:\n{text}"
+        data = _http_json("https://api.anthropic.com/v1/messages", {
+            "model": self.model, "max_tokens": 300, "system": SYSTEM_PROMPT,
+            "messages": [{"role": "user", "content": prompt}],
+        }, headers={"x-api-key": self.key, "anthropic-version": "2023-06-01"}, timeout=20)
+        return data["content"][0]["text"].strip()
 
 
 def make_backend(cfg: dict):
     t = cfg.get("translator", {})
     kind = t.get("backend", "google")
+    if kind == "gemini" and t.get("gemini_key"):
+        return Gemini(t["gemini_key"], t.get("gemini_model", ""))
     if kind == "deepl" and t.get("deepl_key"):
         return DeepLFree(t["deepl_key"])
     if kind == "claude" and t.get("claude_key"):
@@ -70,29 +135,49 @@ def make_backend(cfg: dict):
 
 
 class Translator:
-    """Thread-safe cached translator."""
+    """Thread-safe, cached (per backend), keeps a short dialogue history for context."""
 
     def __init__(self, cfg: dict):
         self.backend = make_backend(cfg)
+        self.fallback = GoogleFree()
+        self.last_error = ""
+        self.history: deque[str] = deque(maxlen=4)
         self._lock = threading.Lock()
         self._db = sqlite3.connect(str(BASE_DIR / "cache.sqlite3"), check_same_thread=False)
-        self._db.execute("CREATE TABLE IF NOT EXISTS tr (src TEXT PRIMARY KEY, ar TEXT)")
+        self._db.execute("CREATE TABLE IF NOT EXISTS tr2 (backend TEXT, src TEXT, ar TEXT, PRIMARY KEY(backend, src))")
         self._db.commit()
 
     @staticmethod
     def _key(text: str) -> str:
         return " ".join(text.lower().split())
 
+    def _get(self, backend: str, k: str) -> str | None:
+        with self._lock:
+            row = self._db.execute("SELECT ar FROM tr2 WHERE backend=? AND src=?", (backend, k)).fetchone()
+        return row[0] if row else None
+
+    def _put(self, backend: str, k: str, ar: str) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO tr2 VALUES (?,?,?)", (backend, k, ar))
+            self._db.commit()
+
     def translate(self, text: str) -> tuple[str, bool]:
         """Returns (arabic, from_cache)."""
         k = self._key(text)
-        with self._lock:
-            row = self._db.execute("SELECT ar FROM tr WHERE src=?", (k,)).fetchone()
-        if row:
-            return row[0], True
-        ar = self.backend.translate(text)
-        if ar:
-            with self._lock:
-                self._db.execute("INSERT OR REPLACE INTO tr VALUES (?,?)", (k, ar))
-                self._db.commit()
+        hit = self._get(self.backend.name, k)
+        if hit:
+            self.history.append(text)
+            return hit, True
+        context = list(self.history)
+        try:
+            ar = self.backend.translate(text, context)
+            self.last_error = ""
+            if ar:
+                self._put(self.backend.name, k, ar)
+        except Exception as e:  # noqa: BLE001
+            if self.backend.name == "google":
+                raise
+            self.last_error = f"{self.backend.name}: {e}"
+            ar = self._get("google", k) or self.fallback.translate(text, context)  # not cached as AI result
+        self.history.append(text)
         return ar, False

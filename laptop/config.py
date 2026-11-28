@@ -19,6 +19,7 @@ DEFAULTS: dict = {
     "fps": 3,
     "live_tv_preview": False,
     "ocr": {"mode": "auto", "bright_min": 185},
+    "translator": {"backend": "google", "gemini_key": "", "gemini_model": ""},
     # Per region:
     #   rect    = where the English text is read from (relative to the Remote Play picture)
     #   display = where/how the Arabic is drawn on the TV (relative rect + style)

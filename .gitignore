@@ -21,3 +21,6 @@ tv/app/src/main/assets/fonts/*.ttf
 *.jks
 *.keystore
 keystore/
+
+# local settings (may contain API keys)
+laptop/config.json
