@@ -26,8 +26,9 @@ from ui.overlay import StreamOverlay
 from ui.preview import SAMPLES
 from ui.theme import stylesheet, tokens
 from ui.widgets import (
-    Card, LabeledSlider, Segmented, StatusDot, Swatches, Switch, row, section_header,
+    Card, LabeledSlider, Segmented, StatusDot, StepItem, Swatches, Switch, row, section_header,
 )
+CAPTIONS = ["اتصال وتجربة", "شغّل واتصل بالجهاز", "حدّد مكان الإنجليزي", "الحجم والألوان", "ابدأ الترجمة"]
 
 TEXT_COLORS = ["#FFFFFF", "#FFE066", "#7CFFB2", "#7FD8FF", "#FFB3C7"]
 BG_COLORS = ["#000000", "#1C1C1E", "#0B1F3A", "#2B0B3A", "#3A2A0B"]
@@ -136,9 +137,9 @@ class MainWindow(QWidget):
         root.addWidget(self._build_sidebar())
         root.addWidget(self._build_center(), 1)
         self.panel = QStackedWidget()
-        self.panel.setObjectName("Panel")
+        self.panel.setObjectName("PanelBox")
         self.panel.setAttribute(Qt.WA_StyledBackground, True)
-        self.panel.setFixedWidth(430)
+        self.panel.setFixedWidth(440)
         builders = [self._step_tv, self._step_rp, self._step_read, self._step_look, self._step_play]
         for i, build in enumerate(builders):
             self.panel.addWidget(self._step_page(i, build()))
@@ -181,23 +182,29 @@ class MainWindow(QWidget):
         self.side = side
         side.setObjectName("Sidebar")
         side.setAttribute(Qt.WA_StyledBackground, True)
-        side.setFixedWidth(220)
+        side.setFixedWidth(240)
         sl = QVBoxLayout(side)
-        sl.setContentsMargins(12, 22, 12, 16)
-        sl.setSpacing(2)
-        sl.addWidget(label("ترجمة GTA", "AppName"))
-        sl.addWidget(label("ترجمة عربية مباشرة على التلفزيون", "AppTag"))
-        sl.addSpacing(14)
+        sl.setContentsMargins(14, 22, 14, 16)
+        sl.setSpacing(4)
+        logo = QLabel("ع")
+        logo.setObjectName("Logo")
+        logo.setFixedSize(42, 42)
+        logo.setAlignment(Qt.AlignCenter)
+        names = QWidget()
+        nl = QVBoxLayout(names)
+        nl.setContentsMargins(0, 0, 0, 0)
+        nl.setSpacing(0)
+        nl.addWidget(label("ترجمة GTA", "AppName"))
+        nl.addWidget(label("عربي مباشر على التلفزيون", "AppTag"))
+        sl.addWidget(hbox(logo, names, spacing=10))
+        sl.addSpacing(10)
         self.nav = QButtonGroup(self)
+        self.nav.setExclusive(True)
         sl.addWidget(label("الإعداد", "SideHeader"))
         for i, (_k, title, _s) in enumerate(STEPS):
             if i == PLAY:
-                sl.addSpacing(10)
                 sl.addWidget(label("اللعب", "SideHeader"))
-            b = QPushButton(title)
-            b.setObjectName("NavButton")
-            b.setCheckable(True)
-            b.setCursor(Qt.PointingHandCursor)
+            b = StepItem("▶" if i == PLAY else NUMS[i], title, CAPTIONS[i])
             b.clicked.connect(lambda _=False, i=i: self.go(i))
             self.nav.addButton(b, i)
             sl.addWidget(b)
@@ -211,7 +218,7 @@ class MainWindow(QWidget):
         cl.setContentsMargins(20, 16, 20, 14)
         cl.setSpacing(10)
         self.p_tv, self.p_rp, self.p_read = Pill("التلفزيون"), Pill("Remote Play"), Pill("الترجمة")
-        self.focus_exit = button("↙ رجوع للإعدادات", "", lambda: self._set_focus(False))
+        self.focus_exit = button("↙  رجوع للإعدادات", "Ghost", lambda: self._set_focus(False))
         self.focus_exit.hide()
         cl.addWidget(hbox(self.p_tv, self.p_rp, self.p_read, None, self.focus_exit, stretch_end=False))
         # the stream (persistent: never re-parented, never hidden)
@@ -222,7 +229,14 @@ class MainWindow(QWidget):
             if w:
                 w.hide()  # the step panel owns these controls now
         self.rp_host.ocr_line.hide()
-        cl.addWidget(self.rp_host, 1)
+        frame = QWidget()
+        frame.setObjectName("StreamFrame")
+        frame.setAttribute(Qt.WA_StyledBackground, True)
+        fl = QVBoxLayout(frame)
+        fl.setContentsMargins(2, 2, 2, 2)
+        fl.addWidget(self.rp_host)
+        self.rp_host.layout().setContentsMargins(0, 0, 0, 0)
+        cl.addWidget(frame, 1)
         self.live_line = label("", "LiveLine")
         self.live_line.setAlignment(Qt.AlignCenter)
         cl.addWidget(self.live_line)
@@ -379,8 +393,7 @@ class MainWindow(QWidget):
 
     def _step_play(self) -> QWidget:
         w, lay = self._column()
-        self.start_btn = button("ابدأ الترجمة", "Primary", self._toggle_translation)
-        self.start_btn.setMinimumHeight(52)
+        self.start_btn = button("▶  ابدأ الترجمة", "Huge", self._toggle_translation)
         lay.addWidget(self.start_btn)
         lay.addWidget(label("تقدر تشغّل وتوقف الترجمة بزر F8 من الكيبورد حتى لو البرنامج ورا.", "Secondary"))
         self.focus_sw = Switch()
@@ -438,13 +451,10 @@ class MainWindow(QWidget):
         self.go(i + 1)
 
     def _update_step_buttons(self) -> None:
-        for i, (key, title, _s) in enumerate(STEPS):
+        for i, (key, _title, _s) in enumerate(STEPS):
             b = self.nav.button(i)
-            if i == PLAY:
-                b.setText("▶   العب")
-            else:
-                mark = "✓" if self.cfg["setup"].get(key) else NUMS[i]
-                b.setText(f"{mark}   {title}")
+            b.done = bool(self.cfg["setup"].get(key)) if i < PLAY else False
+            b.update()
 
     def _set_focus(self, on: bool) -> None:
         """Hide panels: bigger stream = sharper reading."""
@@ -472,7 +482,12 @@ class MainWindow(QWidget):
         self.p_tv.set("ok" if tv_ok else "err", "متصل" if tv_ok else "غير متصل")
         translating = self.worker.running and self.worker.sending
         self.p_read.set("ok" if translating else "off", "شغّالة" if translating else "متوقفة")
-        self.start_btn.setText("إيقاف الترجمة" if translating else "ابدأ الترجمة")
+        want = "HugeStop" if translating else "Huge"
+        if self.start_btn.objectName() != want:
+            self.start_btn.setObjectName(want)
+            self.start_btn.setText("■  إيقاف الترجمة" if translating else "▶  ابدأ الترجمة")
+            self.start_btn.style().unpolish(self.start_btn)
+            self.start_btn.style().polish(self.start_btn)
 
     # ================= region editing =================
     def _select_region(self, region: str) -> None:

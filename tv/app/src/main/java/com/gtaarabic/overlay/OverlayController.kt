@@ -178,7 +178,8 @@ class OverlayController(private val ctx: Context) {
         val s = rv.style
         rv.text.setTextColor(s.color)
         rv.text.background = GradientDrawable().apply {
-            cornerRadius = dp(14).toFloat()
+            cornerRadius = dp(16).toFloat()
+            if (s.bgOpacity > 0.05f) setStroke(dp(1), Color.argb(36, 255, 255, 255))
             setColor(Color.argb((s.bgOpacity * 255).toInt(), Color.red(s.bgColor), Color.green(s.bgColor), Color.blue(s.bgColor)))
         }
         if (rv.name == "phone") {
@@ -276,7 +277,7 @@ class OverlayController(private val ctx: Context) {
         }
         if (base == null) return Typeface.create("sans-serif", Typeface.BOLD)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            Typeface.create(base, 700, false)
+            Typeface.create(base, 800, false)
         } else {
             Typeface.create(base, Typeface.BOLD)
         }

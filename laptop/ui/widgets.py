@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractButton, QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QSlider,
     QVBoxLayout, QWidget,
@@ -125,7 +125,7 @@ class Switch(QAbstractButton):
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(1, 1, 40, 24)
         off = QColor(t["sep"])
-        on = QColor(t["green"])
+        on = QColor(t["accent"])
         c = QColor(
             int(off.red() + (on.red() - off.red()) * self._pos),
             int(off.green() + (on.green() - off.green()) * self._pos),
@@ -225,7 +225,7 @@ class _Swatch(QAbstractButton):
             p.setPen(QPen(QColor(t["accent"]), 2))
             p.setBrush(Qt.NoBrush)
             p.drawEllipse(QRectF(1, 1, 24, 24))
-        p.setPen(QPen(QColor(0, 0, 0, 50), 1))
+        p.setPen(QPen(QColor(255, 255, 255, 90), 1.2))
         p.setBrush(QColor(self.color))
         p.drawEllipse(QRectF(5, 5, 16, 16))
 
@@ -286,3 +286,75 @@ class LabeledSlider(QWidget):
         self.slider.setValue(int(round(v * self.scale)))
         self.slider.blockSignals(False)
         self.value_lbl.setText(self.fmt.format(v))
+
+
+class StepItem(QAbstractButton):
+    """Sidebar step: numbered circle (gradient when current, green check when done) + title + caption."""
+
+    def __init__(self, num: str, title: str, caption: str, parent=None):
+        super().__init__(parent)
+        self.num, self.title, self.caption = num, title, caption
+        self.done = False
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMinimumHeight(58)
+        self._hover = False
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(200, 58)
+
+    def enterEvent(self, e) -> None:  # noqa: N802
+        self._hover = True
+        self.update()
+
+    def leaveEvent(self, e) -> None:  # noqa: N802
+        self._hover = False
+        self.update()
+
+    def paintEvent(self, _e) -> None:  # noqa: N802
+        t = tokens()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        if self.isChecked() or self._hover:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(t["card2"] if self.isChecked() else "#15152200"))
+            if self._hover and not self.isChecked():
+                p.setBrush(QColor(255, 255, 255, 12))
+            p.drawRoundedRect(r, 12, 12)
+        rtl = self.layoutDirection() == Qt.RightToLeft
+        d = 30
+        cx = r.right() - 14 - d if rtl else r.left() + 14
+        circle = QRectF(cx, r.center().y() - d / 2, d, d)
+        if self.isChecked():
+            g = QLinearGradient(circle.topLeft(), circle.bottomRight())
+            g.setColorAt(0, QColor(t["accent"]))
+            g.setColorAt(1, QColor(t["accent2"]))
+            p.setBrush(g)
+            p.setPen(Qt.NoPen)
+        elif self.done:
+            p.setBrush(QColor(34, 211, 166, 40))
+            p.setPen(QPen(QColor(t["green"]), 1.5))
+        else:
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(t["sep"]).lighter(140), 1.5))
+        p.drawEllipse(circle)
+        f = QFont("Segoe UI")
+        f.setBold(True)
+        f.setPixelSize(13)
+        p.setFont(f)
+        p.setPen(QColor("white") if self.isChecked() else QColor(t["green"]) if self.done else QColor(t["secondary"]))
+        p.drawText(circle, Qt.AlignCenter, "✓" if (self.done and not self.isChecked()) else self.num)
+        # texts
+        tx = QRectF(r.left() + 12, r.top() + 9, r.width() - d - 40, 20) if rtl else \
+            QRectF(circle.right() + 12, r.top() + 9, r.width() - d - 40, 20)
+        f.setPixelSize(14)
+        p.setFont(f)
+        p.setPen(QColor(t["label"]) if (self.isChecked() or self.done) else QColor(t["secondary"]))
+        align = (Qt.AlignRight if rtl else Qt.AlignLeft) | Qt.AlignVCenter
+        p.drawText(tx, align, self.title)
+        f.setBold(False)
+        f.setPixelSize(11)
+        p.setFont(f)
+        p.setPen(QColor(t["tertiary"]))
+        p.drawText(tx.translated(0, 19), align, self.caption)
