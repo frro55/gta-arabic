@@ -66,6 +66,10 @@ class RemotePlayHost(QWidget):
         lay.addLayout(top)
         self.stage = AspectStage()
         lay.addWidget(self.stage, 1)
+        self.native = NativeHost()
+        self.stage.set_child(self.native)
+        self._orig_style = 0
+        self._orig_exstyle = 0
         self.ocr_line = QLabel("")
         self.ocr_line.setLayoutDirection(Qt.LeftToRight)
         self.ocr_line.setObjectName("Secondary")
@@ -84,11 +88,15 @@ class RemotePlayHost(QWidget):
         h = self.hwnd
         return h if h and user32.IsWindow(h) else None
 
+    def capture_hwnd(self) -> int | None:
+        """What the OCR should capture: our own host box (exact, DPI-aware), only while it holds Sony's window."""
+        return int(self.native.winId()) if self.source_hwnd() and self.native.hwnd else None
+
     def launch(self) -> None:
         if self.source_hwnd():
             self.status.setText("Remote Play شغّال ✅")
             return
-        existing = find_window(self.cfg.get("window_title", "PS Remote Play"))
+        existing = largest_window(self.cfg.get("window_title", "PS Remote Play"))
         if not existing:
             path = self.cfg.get("remoteplay_path", "")
             if not os.path.exists(path):
@@ -100,26 +108,18 @@ class RemotePlayHost(QWidget):
         self._poll.start()
 
     def shutdown(self) -> None:
-        """On app exit: close chiaki if we started it, otherwise give its window back."""
-        h = self.source_hwnd()
-        if self._proc and self._proc.poll() is None:
-            self._proc.terminate()
-        elif h:
-            user32.SetParent(h, None)
-            user32.ShowWindow(h, 5)
+        """On app exit: give the Remote Play window back to Windows (keep the stream alive)."""
+        self._release()
 
     # --- internals ---
     def _try_embed(self) -> None:
         self._tries += 1
-        h = None
         title = self.cfg.get("window_title", "PS Remote Play")
-        if self._proc and self._proc.poll() is None:
-            if find_window_by_pid(self._proc.pid, "Microsoft .NET Framework"):
-                self._poll.stop()
-                self.status.setText("⚠️ برنامج سوني طاح عند التشغيل (خطأ داخلي في PS Remote Play)")
-                return
-            h = find_window_by_pid(self._proc.pid, title)
-        h = h or find_window(title)
+        if self._proc and self._proc.poll() is None and find_window_by_pid(self._proc.pid, "Microsoft .NET Framework"):
+            self._poll.stop()
+            self.status.setText("⚠️ برنامج سوني طاح عند التشغيل — سكّره وجرّب مرة ثانية")
+            return
+        h = largest_window(title)
         if h:
             self._poll.stop()
             self._embed(h)
@@ -129,18 +129,107 @@ class RemotePlayHost(QWidget):
 
     def _embed(self, h: int) -> None:
         self.hwnd = h
-        self._qwin = QWindow.fromWinId(h)
-        self._container = QWidget.createWindowContainer(self._qwin, self.stage)
-        self._container.setFocusPolicy(Qt.StrongFocus)
-        self.stage.set_child(self._container)
+        self._orig_style = _get_long(h, GWL_STYLE)
+        self._orig_exstyle = _get_long(h, GWL_EXSTYLE)
+        style = (self._orig_style & ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX
+                                      | WS_MAXIMIZEBOX | WS_MINIMIZE | WS_MAXIMIZE)) | WS_CHILD | WS_VISIBLE
+        exstyle = self._orig_exstyle & ~(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE)
+        _set_long(h, GWL_STYLE, style)
+        _set_long(h, GWL_EXSTYLE, exstyle)
+        user32.SetParent(h, int(self.native.winId()))
+        user32.SetWindowPos(h, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER)
+        self.native.hwnd = h
+        self.native.fit()
         self.status.setText("Remote Play شغّال داخل البرنامج ✅")
+
+    def _release(self) -> None:
+        h = self.source_hwnd()
+        if not h:
+            return
+        self.native.hwnd = None
+        user32.SetParent(h, None)
+        _set_long(h, GWL_STYLE, self._orig_style or (WS_OVERLAPPEDWINDOW | WS_VISIBLE))
+        _set_long(h, GWL_EXSTYLE, self._orig_exstyle)
+        user32.SetWindowPos(h, 0, 100, 100, 1280, 760, SWP_FRAMECHANGED | SWP_NOZORDER)
+        user32.ShowWindow(h, 5)
+        self.hwnd = None
 
     def _check_alive(self) -> None:
         if self.hwnd and not user32.IsWindow(self.hwnd):
             self.hwnd = None
-            if self._container is not None:
-                self._container.deleteLater()
-            self._container = None
-            self._qwin = None
-            self.stage.set_child(None)
+            self.native.hwnd = None
             self.status.setText("Remote Play انقفل — اضغط تشغيل")
+        elif self.hwnd:
+            self.native.fit()  # Sony's app sometimes resizes itself
+
+
+# ---- Win32 helpers ----
+GWL_STYLE, GWL_EXSTYLE = -16, -20
+WS_CHILD, WS_VISIBLE, WS_POPUP = 0x40000000, 0x10000000, 0x80000000
+WS_CAPTION, WS_THICKFRAME, WS_SYSMENU = 0x00C00000, 0x00040000, 0x00080000
+WS_MINIMIZEBOX, WS_MAXIMIZEBOX, WS_MINIMIZE, WS_MAXIMIZE = 0x00020000, 0x00010000, 0x20000000, 0x01000000
+WS_OVERLAPPEDWINDOW = 0x00CF0000
+WS_EX_APPWINDOW, WS_EX_WINDOWEDGE, WS_EX_DLGMODALFRAME, WS_EX_CLIENTEDGE = 0x40000, 0x100, 0x1, 0x200
+SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER, SWP_FRAMECHANGED = 0x1, 0x2, 0x4, 0x20
+
+user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+user32.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+user32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
+user32.SetParent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+
+
+def _get_long(h: int, idx: int) -> int:
+    return user32.GetWindowLongPtrW(h, idx) & 0xFFFFFFFF
+
+
+def _set_long(h: int, idx: int, v: int) -> None:
+    v &= 0xFFFFFFFF
+    if v >= 0x80000000:
+        v -= 0x100000000  # signed 32-bit for the LONG_PTR
+    user32.SetWindowLongPtrW(h, idx, v)
+
+
+def largest_window(title: str) -> int | None:
+    """Biggest visible top-level window whose title contains `title` (skips tiny helper windows)."""
+    from ctypes import wintypes
+    best, best_area = None, 400 * 300
+    want = title.lower()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, _):
+        nonlocal best, best_area
+        if user32.IsWindowVisible(h):
+            n = user32.GetWindowTextLengthW(h)
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(h, buf, n + 1)
+            if want in buf.value.lower() and "ترجمة" not in buf.value:
+                r = wintypes.RECT()
+                user32.GetWindowRect(h, ctypes.byref(r))
+                area = (r.right - r.left) * (r.bottom - r.top)
+                if area > best_area:
+                    best, best_area = h, area
+        return True
+
+    user32.EnumWindows(cb, 0)
+    return best
+
+
+class NativeHost(QWidget):
+    """A native child HWND that hosts the foreign window and keeps it filling this widget."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_NativeWindow, True)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet("background:#000;")
+        self.hwnd: int | None = None
+
+    def fit(self) -> None:
+        if self.hwnd and user32.IsWindow(self.hwnd):
+            dpr = self.devicePixelRatioF()
+            user32.MoveWindow(self.hwnd, 0, 0, int(self.width() * dpr), int(self.height() * dpr), True)
+
+    def resizeEvent(self, e) -> None:  # noqa: N802
+        super().resizeEvent(e)
+        self.fit()

@@ -118,7 +118,7 @@ class MainWindow(QWidget):
             self.cfg,
             on_status=self.bridge.ocr_status.emit,
             on_text=lambda r, t, c: self.bridge.ocr_text.emit(r, t, c),
-            hwnd_provider=self.rp_host.source_hwnd,
+            hwnd_provider=self.rp_host.capture_hwnd,
         )
         self._load_region_controls("dialogue")
         if self.cfg["tv_ip"]:
@@ -448,6 +448,9 @@ class MainWindow(QWidget):
         else:
             self.worker.start()
             self.start_btn.setText("إيقاف")
+            # Reading needs the Remote Play picture on screen: show that page.
+            self.stack.setCurrentIndex(1)
+            self.nav.buttons()[1].setChecked(True)
 
     def _on_ocr_status(self, s: str) -> None:
         state = "ok" if s.startswith("🟢") else "warn" if s.startswith("🟡") else "err" if s.startswith("🔴") else "off"
