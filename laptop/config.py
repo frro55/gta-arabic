@@ -9,18 +9,37 @@ from pathlib import Path
 BASE_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
 CONFIG_PATH = BASE_DIR / "config.json"
 
+REGION_NAMES = {"dialogue": "الحوار", "notification": "الإشعارات", "phone": "الجوال"}
+
 DEFAULTS: dict = {
     "tv_ip": "",
     "tv_port": 8765,
-    "window_title": "chiaki-ng",
-    "chiaki_path": r"C:\Program Files\chiaki-ng\chiaki.exe",
+    "window_title": "PS Remote Play",
+    "remoteplay_path": r"C:\Program Files (x86)\Sony\PS Remote Play\RemotePlay.exe",
     "fps": 3,
-    "style": {"fontSize": 32, "bgOpacity": 0.6, "color": "#FFFFFF"},
-    # Relative (0..1) rects [x, y, w, h] of the Remote Play window / TV screen.
+    "live_tv_preview": False,
+    # Per region:
+    #   rect    = where the English text is read from (relative to the Remote Play picture)
+    #   display = where/how the Arabic is drawn on the TV (relative rect + style)
     "regions": {
-        "dialogue": {"enabled": True, "rect": [0.15, 0.78, 0.70, 0.16]},
-        "notification": {"enabled": True, "rect": [0.62, 0.05, 0.35, 0.22]},
-        "phone": {"enabled": True, "rect": [0.62, 0.30, 0.24, 0.55]},
+        "dialogue": {
+            "enabled": True,
+            "rect": [0.15, 0.78, 0.70, 0.16],
+            "display": {"rect": [0.15, 0.78, 0.70, 0.16], "fontSize": 32, "color": "#FFFFFF",
+                        "bgColor": "#000000", "bgOpacity": 0.6},
+        },
+        "notification": {
+            "enabled": True,
+            "rect": [0.62, 0.05, 0.35, 0.22],
+            "display": {"rect": [0.62, 0.05, 0.35, 0.22], "fontSize": 24, "color": "#FFFFFF",
+                        "bgColor": "#000000", "bgOpacity": 0.6},
+        },
+        "phone": {
+            "enabled": True,
+            "rect": [0.62, 0.30, 0.24, 0.55],
+            "display": {"rect": [0.62, 0.30, 0.24, 0.55], "fontSize": 26, "color": "#FFFFFF",
+                        "bgColor": "#000000", "bgOpacity": 0.85},
+        },
     },
 }
 
@@ -37,10 +56,27 @@ def _merge(base: dict, extra: dict) -> dict:
 
 def load() -> dict:
     try:
-        return _merge(DEFAULTS, json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+        cfg = _merge(DEFAULTS, json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
     except (OSError, ValueError):
-        return copy.deepcopy(DEFAULTS)
+        cfg = copy.deepcopy(DEFAULTS)
+    cfg.pop("style", None)  # old global style (milestone 1)
+    return cfg
 
 
 def save(cfg: dict) -> None:
     CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def default_display(region: str) -> dict:
+    return copy.deepcopy(DEFAULTS["regions"][region]["display"])
+
+
+def update_message(cfg: dict, region: str, text: str) -> dict:
+    d = cfg["regions"][region]["display"]
+    return {
+        "type": "update",
+        "region": region,
+        "text": text,
+        "rect": d["rect"],
+        "style": {k: d[k] for k in ("fontSize", "bgOpacity", "color", "bgColor")},
+    }

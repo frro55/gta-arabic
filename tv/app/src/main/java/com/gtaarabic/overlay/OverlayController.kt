@@ -18,7 +18,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import org.json.JSONObject
 
-data class OverlayStyle(val fontSize: Float, val bgOpacity: Float, val color: Int) {
+data class OverlayStyle(val fontSize: Float, val bgOpacity: Float, val color: Int, val bgColor: Int = Color.BLACK) {
     companion object {
         fun from(o: JSONObject?): OverlayStyle {
             val size = o?.optDouble("fontSize", 32.0)?.toFloat() ?: 32f
@@ -28,7 +28,12 @@ data class OverlayStyle(val fontSize: Float, val bgOpacity: Float, val color: In
             } catch (e: Exception) {
                 Color.WHITE
             }
-            return OverlayStyle(size.coerceIn(8f, 120f), opacity, color)
+            val bg = try {
+                Color.parseColor(o?.optString("bgColor", "#000000") ?: "#000000")
+            } catch (e: Exception) {
+                Color.BLACK
+            }
+            return OverlayStyle(size.coerceIn(8f, 120f), opacity, color, bg)
         }
     }
 }
@@ -174,7 +179,7 @@ class OverlayController(private val ctx: Context) {
         rv.text.setTextColor(s.color)
         rv.text.background = GradientDrawable().apply {
             cornerRadius = dp(14).toFloat()
-            setColor(Color.argb((s.bgOpacity * 255).toInt(), 0, 0, 0))
+            setColor(Color.argb((s.bgOpacity * 255).toInt(), Color.red(s.bgColor), Color.green(s.bgColor), Color.blue(s.bgColor)))
         }
         if (rv.name == "phone") {
             val max = s.fontSize.toInt().coerceAtLeast(11)

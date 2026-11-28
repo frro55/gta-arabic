@@ -1,4 +1,4 @@
-"""Embeds the chiaki-ng (PS Remote Play) window inside our app, kept at 16:9."""
+"""Embeds the official PS Remote Play window inside our app, kept at 16:9."""
 from __future__ import annotations
 
 import ctypes
@@ -54,19 +54,21 @@ class RemotePlayHost(QWidget):
         self._tries = 0
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
         top = QHBoxLayout()
-        self.launch_btn = QPushButton("🎮 تشغيل Remote Play")
+        self.launch_btn = QPushButton("تشغيل Remote Play")
+        self.launch_btn.setObjectName("Primary")
         self.launch_btn.clicked.connect(self.launch)
         top.addWidget(self.launch_btn)
-        self.status = QLabel("اضغط تشغيل، وبعدها اختار جهازك وسجّل دخول من داخل النافذة تحت.")
+        self.status = QLabel("اضغط تشغيل، وسجّل دخول بحساب PlayStation من داخل النافذة.")
         top.addWidget(self.status, 1)
         lay.addLayout(top)
         self.stage = AspectStage()
         lay.addWidget(self.stage, 1)
         self.ocr_line = QLabel("")
         self.ocr_line.setLayoutDirection(Qt.LeftToRight)
-        self.ocr_line.setStyleSheet("color:#4ade80; font-size:14px;")
+        self.ocr_line.setObjectName("Secondary")
         lay.addWidget(self.ocr_line)
 
         self._poll = QTimer(self)
@@ -86,11 +88,11 @@ class RemotePlayHost(QWidget):
         if self.source_hwnd():
             self.status.setText("Remote Play شغّال ✅")
             return
-        existing = find_window("chiaki-ng")
+        existing = find_window(self.cfg.get("window_title", "PS Remote Play"))
         if not existing:
-            path = self.cfg.get("chiaki_path", "")
+            path = self.cfg.get("remoteplay_path", "")
             if not os.path.exists(path):
-                self.status.setText(f"ما لقيت chiaki-ng في: {path}")
+                self.status.setText(f"ما لقيت PS Remote Play في: {path}")
                 return
             self._proc = subprocess.Popen([path], cwd=os.path.dirname(path))
         self.status.setText("جاري تشغيل Remote Play …")
@@ -110,9 +112,14 @@ class RemotePlayHost(QWidget):
     def _try_embed(self) -> None:
         self._tries += 1
         h = None
+        title = self.cfg.get("window_title", "PS Remote Play")
         if self._proc and self._proc.poll() is None:
-            h = find_window_by_pid(self._proc.pid, "chiaki")
-        h = h or find_window("chiaki-ng")
+            if find_window_by_pid(self._proc.pid, "Microsoft .NET Framework"):
+                self._poll.stop()
+                self.status.setText("⚠️ برنامج سوني طاح عند التشغيل (خطأ داخلي في PS Remote Play)")
+                return
+            h = find_window_by_pid(self._proc.pid, title)
+        h = h or find_window(title)
         if h:
             self._poll.stop()
             self._embed(h)
@@ -126,7 +133,7 @@ class RemotePlayHost(QWidget):
         self._container = QWidget.createWindowContainer(self._qwin, self.stage)
         self._container.setFocusPolicy(Qt.StrongFocus)
         self.stage.set_child(self._container)
-        self.status.setText("Remote Play شغّال داخل البرنامج ✅ — اختار جهازك وابدأ")
+        self.status.setText("Remote Play شغّال داخل البرنامج ✅")
 
     def _check_alive(self) -> None:
         if self.hwnd and not user32.IsWindow(self.hwnd):

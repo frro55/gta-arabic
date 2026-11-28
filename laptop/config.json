@@ -1,14 +1,10 @@
 {
   "tv_ip": "192.168.8.164",
   "tv_port": 8765,
-  "window_title": "chiaki-ng",
-  "chiaki_path": "C:\\Program Files\\chiaki-ng\\chiaki.exe",
+  "window_title": "PS Remote Play",
+  "remoteplay_path": "C:\\Program Files (x86)\\Sony\\PS Remote Play\\RemotePlay.exe",
   "fps": 3,
-  "style": {
-    "fontSize": 32,
-    "bgOpacity": 0.6,
-    "color": "#FFFFFF"
-  },
+  "live_tv_preview": false,
   "regions": {
     "dialogue": {
       "enabled": true,
@@ -17,7 +13,19 @@
         0.78,
         0.7,
         0.16
-      ]
+      ],
+      "display": {
+        "rect": [
+          0.15,
+          0.78,
+          0.7,
+          0.16
+        ],
+        "fontSize": 32,
+        "color": "#FFFFFF",
+        "bgColor": "#000000",
+        "bgOpacity": 0.6
+      }
     },
     "notification": {
       "enabled": true,
@@ -26,7 +34,19 @@
         0.05,
         0.35,
         0.22
-      ]
+      ],
+      "display": {
+        "rect": [
+          0.62,
+          0.05,
+          0.35,
+          0.22
+        ],
+        "fontSize": 24,
+        "color": "#FFFFFF",
+        "bgColor": "#000000",
+        "bgOpacity": 0.6
+      }
     },
     "phone": {
       "enabled": true,
@@ -35,7 +55,19 @@
         0.3,
         0.24,
         0.55
-      ]
+      ],
+      "display": {
+        "rect": [
+          0.62,
+          0.3,
+          0.24,
+          0.55
+        ],
+        "fontSize": 26,
+        "color": "#FFFFFF",
+        "bgColor": "#000000",
+        "bgOpacity": 0.85
+      }
     }
   }
 }
