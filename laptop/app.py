@@ -31,16 +31,15 @@ from ui.widgets import (
 
 TEXT_COLORS = ["#FFFFFF", "#FFE066", "#7CFFB2", "#7FD8FF", "#FFB3C7"]
 BG_COLORS = ["#000000", "#1C1C1E", "#0B1F3A", "#2B0B3A", "#3A2A0B"]
-NUMS = "١٢٣٤٥"
+NUMS = "١٢٣٤"
 STEPS = [  # key, title, subtitle
     ("tv", "التلفزيون", "وصّل البرنامج بتطبيق «ترجمة GTA» على التلفزيون."),
     ("rp", "Remote Play", "شغّل Remote Play واتصل بالبلايستيشن — الصورة تطلع في النص."),
     ("read", "مكان النص الإنجليزي", "حط المربع الأزرق فوق ترجمة اللعبة الإنجليزية بالضبط."),
     ("look", "شكل الترجمة", "اختار وين يطلع العربي على التلفزيون، وحجمه ولونه."),
-    ("tr", "المترجم", "اختار المترجم اللي يحوّل الكلام للعربي."),
     ("play", "العب", "كل شي جاهز — ابدأ الترجمة واستمتع."),
 ]
-PLAY = 5
+PLAY = 4
 
 
 def to_pixmap(img: np.ndarray) -> QPixmap:
@@ -120,6 +119,7 @@ class MainWindow(QWidget):
         self.setObjectName("Window")
         self.cfg = config.load()
         self.cfg.setdefault("setup", {})
+        self.cfg["translator"]["backend"] = "google"  # free: Google + offline OCR/slang clean-up
         self.bridge = Bridge()
         self.client = TvClient(on_status=lambda ok, t: self.bridge.tv_status.emit(ok, t))
         self._save_timer = QTimer(self, singleShot=True, interval=400, timeout=lambda: config.save(self.cfg))
@@ -139,7 +139,7 @@ class MainWindow(QWidget):
         self.panel.setObjectName("Panel")
         self.panel.setAttribute(Qt.WA_StyledBackground, True)
         self.panel.setFixedWidth(430)
-        builders = [self._step_tv, self._step_rp, self._step_read, self._step_look, self._step_tr, self._step_play]
+        builders = [self._step_tv, self._step_rp, self._step_read, self._step_look, self._step_play]
         for i, build in enumerate(builders):
             self.panel.addWidget(self._step_page(i, build()))
         root.addWidget(self.panel)
@@ -162,7 +162,6 @@ class MainWindow(QWidget):
         self.bridge.discovered.connect(self._on_discovered)
         self.bridge.ocr_text.connect(self._on_ocr_text)
         self.bridge.translated.connect(self._on_translated)
-        self.bridge.tr_test.connect(lambda s: self.tr_result.setText(s))
 
         self.hotkey = GlobalHotkey()
         self.hotkey.triggered.connect(self._toggle_translation)
@@ -211,11 +210,10 @@ class MainWindow(QWidget):
         cl = QVBoxLayout(col)
         cl.setContentsMargins(20, 16, 20, 14)
         cl.setSpacing(10)
-        self.p_tv, self.p_rp, self.p_read, self.p_tr = (
-            Pill("التلفزيون"), Pill("Remote Play"), Pill("الترجمة"), Pill("المترجم"))
+        self.p_tv, self.p_rp, self.p_read = Pill("التلفزيون"), Pill("Remote Play"), Pill("الترجمة")
         self.focus_exit = button("↙ رجوع للإعدادات", "", lambda: self._set_focus(False))
         self.focus_exit.hide()
-        cl.addWidget(hbox(self.p_tv, self.p_rp, self.p_read, self.p_tr, None, self.focus_exit, stretch_end=False))
+        cl.addWidget(hbox(self.p_tv, self.p_rp, self.p_read, None, self.focus_exit, stretch_end=False))
         # the stream (persistent: never re-parented, never hidden)
         self.rp_host = RemotePlayHost(self.cfg)
         top = self.rp_host.layout().itemAt(0).layout()
@@ -241,7 +239,7 @@ class MainWindow(QWidget):
         bl = QVBoxLayout(body)
         bl.setContentsMargins(22, 24, 22, 16)
         bl.setSpacing(8)
-        bl.addWidget(label("جاهز" if i == PLAY else f"الخطوة {NUMS[i]} من ٥", "StepNum"))
+        bl.addWidget(label("جاهز" if i == PLAY else f"الخطوة {NUMS[i]} من ٤", "StepNum"))
         bl.addWidget(label(title, "Title"))
         bl.addWidget(label(sub, "Subtitle"))
         bl.addSpacing(8)
@@ -379,31 +377,6 @@ class MainWindow(QWidget):
         lay.addWidget(more)
         return w
 
-    def _step_tr(self) -> QWidget:
-        w, lay = self._column()
-        tcfg = self.cfg["translator"]
-        self.tr_backend = Segmented([("gemini", "Gemini — ذكي"), ("google", "Google — حرفي")])
-        self.tr_backend.set_current(tcfg.get("backend", "google"))
-        self.tr_backend.changed.connect(self._set_backend)
-        self.tr_key = QLineEdit(tcfg.get("gemini_key", ""))
-        self.tr_key.setEchoMode(QLineEdit.Password)
-        self.tr_key.setLayoutDirection(Qt.LeftToRight)
-        self.tr_key.setPlaceholderText("الصق مفتاح Gemini هنا")
-        self.tr_key.editingFinished.connect(self._set_gemini_key)
-        link = label('<a href="https://aistudio.google.com/apikey">خذ مفتاح مجاني من Google AI Studio</a>', "Secondary")
-        link.setOpenExternalLinks(True)
-        self.tr_result = label("")
-        card = Card()
-        card.add_widget(self.tr_backend)
-        card.add_widget(self._captioned("مفتاح Gemini (مجاني)", self.tr_key))
-        card.add_widget(link, margins=(16, 0, 16, 8))
-        card.add_widget(hbox(button("جرّب المترجم", "Primary", self._test_translator)))
-        card.add_widget(self.tr_result)
-        lay.addWidget(card)
-        lay.addWidget(label("Gemini يفهم العامية وسياق الحوار. Google يطلع فوراً بس ترجمته حرفية — "
-                            "ومع Gemini البرنامج يعرض Google أول ثم يبدّله بترجمة Gemini.", "Hint"))
-        return w
-
     def _step_play(self) -> QWidget:
         w, lay = self._column()
         self.start_btn = button("ابدأ الترجمة", "Primary", self._toggle_translation)
@@ -499,8 +472,6 @@ class MainWindow(QWidget):
         self.p_tv.set("ok" if tv_ok else "err", "متصل" if tv_ok else "غير متصل")
         translating = self.worker.running and self.worker.sending
         self.p_read.set("ok" if translating else "off", "شغّالة" if translating else "متوقفة")
-        t = self.cfg["translator"]
-        self.p_tr.set("ok", "Gemini" if t.get("backend") == "gemini" and t.get("gemini_key") else "Google")
         self.start_btn.setText("إيقاف الترجمة" if translating else "ابدأ الترجمة")
 
     # ================= region editing =================
@@ -572,36 +543,6 @@ class MainWindow(QWidget):
                 self.client.send(update_message(self.cfg, region, SAMPLES[region]))
             else:
                 self.client.send({"type": "clear", "region": region})
-
-    # ================= translator =================
-    def _set_backend(self, b: str) -> None:
-        self.cfg["translator"]["backend"] = b
-        if b == "gemini":
-            self._set_gemini_key()
-        self._save_timer.start()
-
-    def _set_gemini_key(self) -> None:
-        key = self.tr_key.text().strip()
-        if key != self.cfg["translator"].get("gemini_key"):
-            self.cfg["translator"]["gemini_key"] = key
-            self.cfg["translator"]["gemini_model"] = ""
-        self._save_timer.start()
-
-    def _test_translator(self) -> None:
-        self._set_gemini_key()
-        self.tr_result.setText("جاري الترجمة…")
-        sample = "Can't get enough, can you? Come on, homie, let's roll!"
-
-        def work():
-            from translator import make_backend
-            try:
-                b = make_backend(self.cfg)
-                if b.name == "gemini" and not self.cfg["translator"].get("gemini_model"):
-                    self.cfg["translator"]["gemini_model"] = b.model
-                self.bridge.tr_test.emit(f"✅ ({b.name}) {b.translate(sample, [])}")
-            except Exception as e:  # noqa: BLE001
-                self.bridge.tr_test.emit(f"❌ ما زبط: {e}")
-        threading.Thread(target=work, daemon=True).start()
 
     # ================= TV =================
     def _connect(self) -> None:

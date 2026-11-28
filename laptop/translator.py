@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 from collections import deque
 
+import textfix
 from config import BASE_DIR
 
 UA = {"User-Agent": "Mozilla/5.0"}
@@ -198,7 +199,7 @@ class Translator:
         self.history: deque[str] = deque(maxlen=4)
         self._lock = threading.Lock()
         self._db = sqlite3.connect(str(BASE_DIR / "cache.sqlite3"), check_same_thread=False)
-        self._db.execute("CREATE TABLE IF NOT EXISTS tr2 (backend TEXT, src TEXT, ar TEXT, PRIMARY KEY(backend, src))")
+        self._db.execute("CREATE TABLE IF NOT EXISTS tr3 (backend TEXT, src TEXT, ar TEXT, PRIMARY KEY(backend, src))")
         self._db.commit()
 
     @staticmethod
@@ -207,12 +208,12 @@ class Translator:
 
     def _get(self, backend: str, k: str) -> str | None:
         with self._lock:
-            row = self._db.execute("SELECT ar FROM tr2 WHERE backend=? AND src=?", (backend, k)).fetchone()
+            row = self._db.execute("SELECT ar FROM tr3 WHERE backend=? AND src=?", (backend, k)).fetchone()
         return row[0] if row else None
 
     def _put(self, backend: str, k: str, ar: str) -> None:
         with self._lock:
-            self._db.execute("INSERT OR REPLACE INTO tr2 VALUES (?,?,?)", (backend, k, ar))
+            self._db.execute("INSERT OR REPLACE INTO tr3 VALUES (?,?,?)", (backend, k, ar))
             self._db.commit()
 
     @property
@@ -228,12 +229,13 @@ class Translator:
         hit = self._get("google", k)
         if hit:
             return hit
-        ar = self.fallback.translate(text, [])
+        ar = self.fallback.translate(textfix.prepare(text), [])
         if ar:
             self._put("google", k, ar)
         return ar
 
     def warm(self) -> None:
+        textfix.warm()
         POOL.warm("https://translate.googleapis.com/")
         if self.backend.name == "gemini":
             POOL.warm(Gemini.BASE + "/")
@@ -246,8 +248,9 @@ class Translator:
             self.history.append(text)
             return hit, True
         context = list(self.history)
+        src = textfix.prepare(text)
         try:
-            ar = self.backend.translate(text, context)
+            ar = self.backend.translate(src, context)
             self.last_error = ""
             if ar:
                 self._put(self.backend.name, k, ar)
@@ -255,6 +258,6 @@ class Translator:
             if self.backend.name == "google":
                 raise
             self.last_error = f"{self.backend.name}: {e}"
-            ar = self._get("google", k) or self.fallback.translate(text, context)  # not cached as AI result
+            ar = self._get("google", k) or self.fallback.translate(src, context)  # not cached as AI result
         self.history.append(text)
         return ar, False
