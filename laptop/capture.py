@@ -75,19 +75,42 @@ def client_rect_screen(hwnd: int) -> tuple[int, int, int, int]:
     return pt.x, pt.y, r.right - r.left, r.bottom - r.top
 
 
-def client_offset_in_frame(hwnd: int) -> tuple[int, int, int, int]:
-    """Where the client area sits inside a WGC window frame: (x, y, w, h)."""
-    fl, ft, _, _ = _frame_bounds(hwnd)
-    cx, cy, cw, ch = client_rect_screen(hwnd)
+def client_offset_in_frame(root: int, src: int | None = None) -> tuple[int, int, int, int]:
+    """Where src's client area (default: root's) sits inside root's WGC frame: (x, y, w, h)."""
+    fl, ft, _, _ = _frame_bounds(root)
+    cx, cy, cw, ch = client_rect_screen(src or root)
     return cx - fl, cy - ft, cw, ch
+
+
+def root_of(hwnd: int) -> int:
+    return user32.GetAncestor(hwnd, 2) or hwnd  # GA_ROOT
+
+
+def find_window_by_pid(pid: int, title_contains: str = "") -> int | None:
+    found: list[int] = []
+    want = title_contains.lower()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, _):
+        p = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(h, ctypes.byref(p))
+        if p.value == pid and user32.IsWindowVisible(h) and want in window_title(h).lower():
+            found.append(h)
+            return False
+        return True
+
+    user32.EnumWindows(cb, 0)
+    return found[0] if found else None
 
 
 class WindowCapturer:
     """Keeps the latest frame of a window. Call latest() from any thread."""
 
-    def __init__(self, title: str):
+    def __init__(self, title: str, hwnd_provider=None):
         self.title = title
-        self.hwnd: int | None = None
+        self.hwnd_provider = hwnd_provider  # callable -> source hwnd (e.g. embedded child) or None
+        self.src_hwnd: int | None = None  # the Remote Play window (may be a child window)
+        self.hwnd: int | None = None  # its top-level root, which WGC captures
         self.mode = "none"  # "wgc" | "mss" | "none"
         self.error = ""
         self._frame: np.ndarray | None = None
@@ -99,10 +122,13 @@ class WindowCapturer:
     # ---- lifecycle ----
     def start(self) -> bool:
         self.stop()
-        self.hwnd = find_window(self.title)
-        if not self.hwnd:
-            self.error = f'ما لقيت نافذة "{self.title}" — افتح PS Remote Play'
+        src = self.hwnd_provider() if self.hwnd_provider else None
+        src = src or find_window(self.title)
+        if not src:
+            self.error = "ما لقيت Remote Play — شغّله من تبويب Remote Play"
             return False
+        self.src_hwnd = src
+        self.hwnd = root_of(src)
         try:
             self._start_wgc()
             self.mode = "wgc"
@@ -125,7 +151,7 @@ class WindowCapturer:
     def _start_wgc(self) -> None:
         from windows_capture import WindowsCapture
 
-        cap = WindowsCapture(cursor_capture=False, draw_border=False, window_name=window_title(self.hwnd))
+        cap = WindowsCapture(cursor_capture=False, draw_border=False, window_hwnd=self.hwnd)
 
         @cap.event
         def on_frame_arrived(frame, control):  # noqa: ARG001
@@ -141,7 +167,7 @@ class WindowCapturer:
         self._control = cap.start_free_threaded()
 
     def window_alive(self) -> bool:
-        return bool(self.hwnd) and bool(user32.IsWindow(self.hwnd))
+        return bool(self.src_hwnd) and bool(user32.IsWindow(self.src_hwnd)) and root_of(self.src_hwnd) == self.hwnd
 
     # ---- frames ----
     def latest(self) -> np.ndarray | None:
@@ -161,7 +187,7 @@ class WindowCapturer:
             if time.time() - t > 3:
                 # WGC only sends frames on change; a still frame is fine, keep using it.
                 pass
-            ox, oy, cw, ch = client_offset_in_frame(self.hwnd)
+            ox, oy, cw, ch = client_offset_in_frame(self.hwnd, self.src_hwnd)
             h, w = frame.shape[:2]
             if cw > 0 and ch > 0 and ox >= 0 and oy >= 0 and ox + cw <= w and oy + ch <= h:
                 frame = frame[oy:oy + ch, ox:ox + cw]
@@ -175,7 +201,7 @@ class WindowCapturer:
 
         if self._mss is None:
             self._mss = mss.mss()
-        x, y, w, h = client_rect_screen(self.hwnd)
+        x, y, w, h = client_rect_screen(self.src_hwnd)
         if w <= 0 or h <= 0:
             return None
         shot = self._mss.grab({"left": x, "top": y, "width": w, "height": h})

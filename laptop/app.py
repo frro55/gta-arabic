@@ -10,11 +10,12 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QTextEdit, QVBoxLayout, QWidget,
+    QPushButton, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
 import config
 from pipeline import OcrWorker
+from remoteplay_host import RemotePlayHost
 from tv_client import TvClient, discover
 
 REGIONS = [("dialogue", "الحوار (تحت)"), ("notification", "الإشعارات (فوق يمين)"), ("phone", "الجوال")]
@@ -38,8 +39,20 @@ class MainWindow(QWidget):
         self.client = TvClient(on_status=lambda ok, t: self.bridge.status.emit(ok, t))
 
         self.setWindowTitle("ترجمة GTA — اللابتوب")
-        self.setMinimumWidth(520)
-        lay = QVBoxLayout(self)
+        self.resize(1280, 820)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(4, 4, 4, 4)
+        self.tabs = QTabWidget()
+        outer.addWidget(self.tabs)
+
+        # Tab 1: Remote Play embedded inside the app
+        self.rp_host = RemotePlayHost(self.cfg)
+        self.tabs.addTab(self.rp_host, "🎮 Remote Play")
+
+        # Tab 2: translation settings / tools
+        settings_page = QWidget()
+        self.tabs.addTab(settings_page, "⚙️ الترجمة والتلفزيون")
+        lay = QVBoxLayout(settings_page)
 
         # --- TV connection ---
         tv_box = QGroupBox("التلفزيون")
@@ -114,6 +127,7 @@ class MainWindow(QWidget):
             self.cfg,
             on_status=self.bridge.ocr_status.emit,
             on_text=lambda r, t, c: self.bridge.ocr_text.emit(r, t, c),
+            hwnd_provider=self.rp_host.source_hwnd,
         )
 
         if self.cfg["tv_ip"]:
@@ -182,12 +196,14 @@ class MainWindow(QWidget):
             QPixmap.fromImage(img).scaled(self.crop_lbl.width(), 90, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         )
         if text:
+            self.rp_host.ocr_line.setText("📝 " + text)
             self.ocr_out.append(text)
             self.ocr_out.verticalScrollBar().setValue(self.ocr_out.verticalScrollBar().maximum())
 
     def closeEvent(self, e) -> None:  # noqa: N802
         self.worker.stop()
         self.client.close()
+        self.rp_host.shutdown()
         super().closeEvent(e)
 
 

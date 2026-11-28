@@ -1,6 +1,9 @@
 {
   "tv_ip": "192.168.8.164",
   "tv_port": 8765,
+  "window_title": "chiaki-ng",
+  "chiaki_path": "C:\\Program Files\\chiaki-ng\\chiaki.exe",
+  "fps": 3,
   "style": {
     "fontSize": 32,
     "bgOpacity": 0.6,

@@ -20,7 +20,9 @@ class OcrWorker:
         cfg: dict,
         on_status: Callable[[str], None],
         on_text: Callable[[str, str, np.ndarray], None],
+        hwnd_provider: Callable[[], int | None] | None = None,
     ):
+        self.hwnd_provider = hwnd_provider
         self.cfg = cfg
         self.on_status = on_status
         self.on_text = on_text  # (region, english_text, crop_bgr)
@@ -43,7 +45,7 @@ class OcrWorker:
 
     def _run(self) -> None:
         ocr = WinOcr()
-        cap = WindowCapturer(self.cfg.get("window_title", "PS Remote Play"))
+        cap = WindowCapturer(self.cfg.get("window_title", "chiaki-ng"), self.hwnd_provider)
         sigs: dict[str, np.ndarray | None] = {}
         interval = 1.0 / max(0.5, float(self.cfg.get("fps", 3)))
         last_status = ""
@@ -60,6 +62,11 @@ class OcrWorker:
                 status("🔴 " + cap.error)
                 self._stop.wait(2.0)
                 continue
+            if self.hwnd_provider and cap.mode != "none":
+                want = self.hwnd_provider()
+                if want and want != cap.src_hwnd:
+                    cap.stop()  # Remote Play window changed (re-embedded) -> recapture
+                    continue
             frame = cap.latest()
             if frame is None:
                 status("🟡 " + (cap.error or "بانتظار أول صورة من Remote Play …"))
