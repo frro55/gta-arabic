@@ -4,13 +4,17 @@ from __future__ import annotations
 import sys
 import threading
 
+import cv2
+import numpy as np
 from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
 
 import config
+from pipeline import OcrWorker
 from tv_client import TvClient, discover
 
 REGIONS = [("dialogue", "الحوار (تحت)"), ("notification", "الإشعارات (فوق يمين)"), ("phone", "الجوال")]
@@ -20,6 +24,8 @@ SAMPLE = "مرحبا! هذا اختبار للترجمة العربية فوق �
 class Bridge(QObject):
     status = Signal(bool, str)
     discovered = Signal(list)
+    ocr_status = Signal(str)
+    ocr_text = Signal(str, str, object)
 
 
 class MainWindow(QWidget):
@@ -78,6 +84,38 @@ class MainWindow(QWidget):
         t_lay.addLayout(btns)
         lay.addWidget(test_box)
 
+        # --- Screen reading (OCR) ---
+        ocr_box = QGroupBox("قراءة شاشة Remote Play")
+        o_lay = QVBoxLayout(ocr_box)
+        o_row = QHBoxLayout()
+        self.ocr_btn = QPushButton("▶ ابدأ القراءة")
+        self.ocr_btn.clicked.connect(self._toggle_ocr)
+        o_row.addWidget(self.ocr_btn)
+        self.ocr_status_lbl = QLabel("⏹️ متوقف")
+        o_row.addWidget(self.ocr_status_lbl, 1)
+        o_lay.addLayout(o_row)
+        o_lay.addWidget(QLabel("منطقة الحوار (اللي يشوفه البرنامج):"))
+        self.crop_lbl = QLabel()
+        self.crop_lbl.setMinimumHeight(70)
+        self.crop_lbl.setAlignment(Qt.AlignCenter)
+        self.crop_lbl.setStyleSheet("background:#111;")
+        o_lay.addWidget(self.crop_lbl)
+        o_lay.addWidget(QLabel("النص الإنجليزي المقروء:"))
+        self.ocr_out = QTextEdit()
+        self.ocr_out.setReadOnly(True)
+        self.ocr_out.setLayoutDirection(Qt.LeftToRight)
+        self.ocr_out.setFixedHeight(110)
+        o_lay.addWidget(self.ocr_out)
+        lay.addWidget(ocr_box)
+
+        self.bridge.ocr_status.connect(self.ocr_status_lbl.setText)
+        self.bridge.ocr_text.connect(self._on_ocr_text)
+        self.worker = OcrWorker(
+            self.cfg,
+            on_status=self.bridge.ocr_status.emit,
+            on_text=lambda r, t, c: self.bridge.ocr_text.emit(r, t, c),
+        )
+
         if self.cfg["tv_ip"]:
             self._connect()
 
@@ -128,7 +166,27 @@ class MainWindow(QWidget):
         for key, _ in REGIONS:
             self.client.send({"type": "clear", "region": key})
 
+    def _toggle_ocr(self) -> None:
+        if self.worker.running:
+            self.worker.stop()
+            self.ocr_btn.setText("▶ ابدأ القراءة")
+        else:
+            self.worker.start()
+            self.ocr_btn.setText("⏹ وقّف القراءة")
+
+    def _on_ocr_text(self, region: str, text: str, crop: np.ndarray) -> None:
+        rgb = np.ascontiguousarray(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
+        h, w = rgb.shape[:2]
+        img = QImage(rgb.data, w, h, 3 * w, QImage.Format_RGB888).copy()
+        self.crop_lbl.setPixmap(
+            QPixmap.fromImage(img).scaled(self.crop_lbl.width(), 90, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        )
+        if text:
+            self.ocr_out.append(text)
+            self.ocr_out.verticalScrollBar().setValue(self.ocr_out.verticalScrollBar().maximum())
+
     def closeEvent(self, e) -> None:  # noqa: N802
+        self.worker.stop()
         self.client.close()
         super().closeEvent(e)
 

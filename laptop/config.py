@@ -12,6 +12,8 @@ CONFIG_PATH = BASE_DIR / "config.json"
 DEFAULTS: dict = {
     "tv_ip": "",
     "tv_port": 8765,
+    "window_title": "PS Remote Play",
+    "fps": 3,
     "style": {"fontSize": 32, "bgOpacity": 0.6, "color": "#FFFFFF"},
     # Relative (0..1) rects [x, y, w, h] of the Remote Play window / TV screen.
     "regions": {

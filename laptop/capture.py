@@ -1,0 +1,192 @@
+"""Capture the PS Remote Play window.
+
+Primary: Windows Graphics Capture (windows-capture) - works even when the window is
+behind other windows (not minimized). Fallback: mss screen grab of the window rect.
+Frames are cropped to the window's client area (no title bar / borders) and returned
+as BGR numpy arrays.
+"""
+from __future__ import annotations
+
+import ctypes
+import threading
+import time
+from ctypes import wintypes
+
+import numpy as np
+
+user32 = ctypes.windll.user32
+dwmapi = ctypes.windll.dwmapi
+try:
+    user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # per-monitor v2: real pixels
+except Exception:  # noqa: BLE001
+    pass
+
+DWMWA_EXTENDED_FRAME_BOUNDS = 9
+
+
+def find_window(title: str) -> int | None:
+    """Exact title match first, then 'contains' (case-insensitive)."""
+    hwnd = user32.FindWindowW(None, title)
+    if hwnd:
+        return hwnd
+    found: list[int] = []
+    want = title.lower()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, _):
+        if user32.IsWindowVisible(h):
+            n = user32.GetWindowTextLengthW(h)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(h, buf, n + 1)
+                if want in buf.value.lower():
+                    found.append(h)
+                    return False
+        return True
+
+    user32.EnumWindows(cb, 0)
+    return found[0] if found else None
+
+
+def window_title(hwnd: int) -> str:
+    n = user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(n + 1)
+    user32.GetWindowTextW(hwnd, buf, n + 1)
+    return buf.value
+
+
+def is_minimized(hwnd: int) -> bool:
+    return bool(user32.IsIconic(hwnd))
+
+
+def _frame_bounds(hwnd: int) -> tuple[int, int, int, int]:
+    r = wintypes.RECT()
+    if dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(r), ctypes.sizeof(r)) != 0:
+        user32.GetWindowRect(hwnd, ctypes.byref(r))
+    return r.left, r.top, r.right, r.bottom
+
+
+def client_rect_screen(hwnd: int) -> tuple[int, int, int, int]:
+    """Client area in screen coords: (left, top, width, height)."""
+    r = wintypes.RECT()
+    user32.GetClientRect(hwnd, ctypes.byref(r))
+    pt = wintypes.POINT(0, 0)
+    user32.ClientToScreen(hwnd, ctypes.byref(pt))
+    return pt.x, pt.y, r.right - r.left, r.bottom - r.top
+
+
+def client_offset_in_frame(hwnd: int) -> tuple[int, int, int, int]:
+    """Where the client area sits inside a WGC window frame: (x, y, w, h)."""
+    fl, ft, _, _ = _frame_bounds(hwnd)
+    cx, cy, cw, ch = client_rect_screen(hwnd)
+    return cx - fl, cy - ft, cw, ch
+
+
+class WindowCapturer:
+    """Keeps the latest frame of a window. Call latest() from any thread."""
+
+    def __init__(self, title: str):
+        self.title = title
+        self.hwnd: int | None = None
+        self.mode = "none"  # "wgc" | "mss" | "none"
+        self.error = ""
+        self._frame: np.ndarray | None = None
+        self._frame_time = 0.0
+        self._lock = threading.Lock()
+        self._control = None
+        self._mss = None
+
+    # ---- lifecycle ----
+    def start(self) -> bool:
+        self.stop()
+        self.hwnd = find_window(self.title)
+        if not self.hwnd:
+            self.error = f'ما لقيت نافذة "{self.title}" — افتح PS Remote Play'
+            return False
+        try:
+            self._start_wgc()
+            self.mode = "wgc"
+        except Exception as e:  # noqa: BLE001
+            self.error = f"WGC failed ({e}); using mss"
+            self.mode = "mss"
+        return True
+
+    def stop(self) -> None:
+        if self._control is not None:
+            try:
+                self._control.stop()
+            except Exception:  # noqa: BLE001
+                pass
+        self._control = None
+        self.mode = "none"
+        with self._lock:
+            self._frame = None
+
+    def _start_wgc(self) -> None:
+        from windows_capture import WindowsCapture
+
+        cap = WindowsCapture(cursor_capture=False, draw_border=False, window_name=window_title(self.hwnd))
+
+        @cap.event
+        def on_frame_arrived(frame, control):  # noqa: ARG001
+            buf = frame.frame_buffer  # BGRA (h, w, 4)
+            with self._lock:
+                self._frame = buf[:, :, :3].copy()
+                self._frame_time = time.time()
+
+        @cap.event
+        def on_closed():
+            self.error = "نافذة Remote Play انقفلت"
+
+        self._control = cap.start_free_threaded()
+
+    def window_alive(self) -> bool:
+        return bool(self.hwnd) and bool(user32.IsWindow(self.hwnd))
+
+    # ---- frames ----
+    def latest(self) -> np.ndarray | None:
+        """Latest client-area frame (BGR) or None."""
+        self.error = ""
+        if not self.window_alive():
+            self.error = "نافذة Remote Play مو موجودة"
+            return None
+        if is_minimized(self.hwnd):
+            self.error = "نافذة Remote Play مصغّرة (Minimize) — رجّعها، تقدر تخليها ورا أي نافذة ثانية"
+            return None
+        if self.mode == "wgc":
+            with self._lock:
+                frame, t = self._frame, self._frame_time
+            if frame is None:
+                return None
+            if time.time() - t > 3:
+                # WGC only sends frames on change; a still frame is fine, keep using it.
+                pass
+            ox, oy, cw, ch = client_offset_in_frame(self.hwnd)
+            h, w = frame.shape[:2]
+            if cw > 0 and ch > 0 and ox >= 0 and oy >= 0 and ox + cw <= w and oy + ch <= h:
+                frame = frame[oy:oy + ch, ox:ox + cw]
+            return frame
+        if self.mode == "mss":
+            return self._grab_mss()
+        return None
+
+    def _grab_mss(self) -> np.ndarray | None:
+        import mss
+
+        if self._mss is None:
+            self._mss = mss.mss()
+        x, y, w, h = client_rect_screen(self.hwnd)
+        if w <= 0 or h <= 0:
+            return None
+        shot = self._mss.grab({"left": x, "top": y, "width": w, "height": h})
+        return np.asarray(shot)[:, :, :3].copy()
+
+
+def crop_rel(frame: np.ndarray, rect: list[float]) -> np.ndarray:
+    """Crop with a relative rect [x, y, w, h] (0..1)."""
+    h, w = frame.shape[:2]
+    x0 = max(0, int(rect[0] * w))
+    y0 = max(0, int(rect[1] * h))
+    x1 = min(w, int((rect[0] + rect[2]) * w))
+    y1 = min(h, int((rect[1] + rect[3]) * h))
+    return frame[y0:y1, x0:x1]
