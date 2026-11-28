@@ -156,11 +156,22 @@ class RemotePlayHost(QWidget):
         self.hwnd = None
 
     def _check_alive(self) -> None:
-        if self.hwnd and not user32.IsWindow(self.hwnd):
+        """Keep Sony's window inside us. Sony sometimes rebuilds/pops out its window (e.g. when the
+        stream starts), so every 2 s grab whatever its current main window is."""
+        title = self.cfg.get("window_title", "PS Remote Play")
+        h = self.source_hwnd()
+        host = int(self.native.winId())
+        if h and user32.GetParent(h) != host:
+            h = None  # popped out / reparented by Sony
+        cand = largest_window(title)  # a visible top-level Sony window = not inside us
+        if cand and cand != h:
+            self._embed(cand)
+            return
+        if not h and self.hwnd:
             self.hwnd = None
             self.native.hwnd = None
             self.status.setText("Remote Play انقفل — اضغط تشغيل")
-        elif self.hwnd:
+        elif h:
             self.active.fit()  # Sony's app sometimes resizes itself
 
 
@@ -194,7 +205,7 @@ def _set_long(h: int, idx: int, v: int) -> None:
 def largest_window(title: str) -> int | None:
     """Biggest visible top-level window whose title contains `title` (skips tiny helper windows)."""
     from ctypes import wintypes
-    best, best_area = None, 400 * 300
+    best, best_area = None, 120 * 20
     want = title.lower()
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -225,6 +236,9 @@ class NativeHost(QWidget):
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet("background:#000;")
         self.hwnd: int | None = None
+        # never paint over the embedded window
+        h = int(self.winId())
+        user32.SetWindowLongPtrW(h, -16, user32.GetWindowLongPtrW(h, -16) | 0x02000000)  # WS_CLIPCHILDREN
 
     def fit(self) -> None:
         if self.hwnd and user32.IsWindow(self.hwnd):
