@@ -284,7 +284,7 @@ class MainWindow(QWidget):
         self.bright = LabeledSlider(120, 245, self.cfg["ocr"]["bright_min"])
         self.bright.slider.setMinimumWidth(120)
         self.bright.valueChanged.connect(lambda v: self._set_ocr("bright_min", int(v)))
-        self.fps = LabeledSlider(1, 6, self.cfg.get("fps", 3), fmt="{:.0f}/ث")
+        self.fps = LabeledSlider(1, 8, self.cfg.get("fps", 5), fmt="{:.0f}/ث")
         self.fps.slider.setMinimumWidth(120)
         self.fps.valueChanged.connect(lambda v: self._set_cfg("fps", int(v)))
         copy_btn = QPushButton("نفس المكان على التلفزيون")

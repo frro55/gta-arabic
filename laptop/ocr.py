@@ -119,6 +119,7 @@ class WinOcr:
         if self.engine is None:
             raise RuntimeError(f"Windows OCR language {lang} is not installed")
         self._loop = asyncio.new_event_loop()
+        self._last_win = "bright"
 
     def read_lines(self, gray: np.ndarray) -> list[str]:
         bgra = np.ascontiguousarray(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGRA))
@@ -133,16 +134,19 @@ class WinOcr:
         """Best of (bright-text mask, Otsu). Lines joined with spaces."""
         if crop_bgr.size == 0:
             return ""
-        best, best_score = "", 0.0
-        preps = {
-            "bright": [lambda c: preprocess_bright(c, bright_min)],
-            "box": [preprocess_otsu],
-        }.get(mode, [lambda c: preprocess_bright(c, bright_min), preprocess_otsu])
-        for prep in preps:
+        bright = ("bright", lambda c: preprocess_bright(c, bright_min))
+        box = ("box", preprocess_otsu)
+        preps = {"bright": [bright], "box": [box]}.get(mode, [bright, box])
+        # try the method that won last time first -> usually 1 OCR pass instead of 2
+        preps.sort(key=lambda p: 0 if p[0] == self._last_win else 1)
+        best, best_score, winner = "", 0.0, None
+        for name, prep in preps:
             t = clean(" ".join(self.read_lines(prep(crop_bgr))))
             s = text_score(t)
             if s > best_score:
-                best, best_score = t, s
+                best, best_score, winner = t, s, name
             if s > 0.8:
                 break
+        if winner and best_score >= 0.7:
+            self._last_win = winner
         return best if best_score >= 0.7 else ""

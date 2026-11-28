@@ -16,7 +16,7 @@ DEFAULTS: dict = {
     "tv_port": 8765,
     "window_title": "PS Remote Play",
     "remoteplay_path": r"C:\Program Files (x86)\Sony\PS Remote Play\RemotePlay.exe",
-    "fps": 3,
+    "fps": 5,
     "live_tv_preview": False,
     "ocr": {"mode": "auto", "bright_min": 185},
     "translator": {"backend": "google", "gemini_key": "", "gemini_model": ""},

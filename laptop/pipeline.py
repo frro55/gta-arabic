@@ -51,7 +51,11 @@ class OcrWorker:
         self.on_translation = on_translation or (lambda r, en, ar: None)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._pool = ThreadPoolExecutor(max_workers=1)
+        self._pool = ThreadPoolExecutor(max_workers=2)
+        self._quick_pool = ThreadPoolExecutor(max_workers=2)
+        self._tlock = threading.Lock()
+        self._gen: dict[str, int] = {}
+        self._done: dict[str, int] = {}
         self._translator: Translator | None = None
         self._translator_sig = ""
 
@@ -70,20 +74,55 @@ class OcrWorker:
         self._stop.set()
 
     # --- translation (off the capture thread) ---
-    def _translate_and_send(self, region: str, en: str) -> None:
-        try:
-            sig = repr(self.cfg.get("translator"))
+    def _get_translator(self) -> Translator:
+        sig = repr(self.cfg.get("translator"))
+        with self._tlock:
             if self._translator is None or sig != self._translator_sig:
                 self._translator = Translator(self.cfg)
                 self._translator_sig = sig
-            ar, _cached = self._translator.translate(en)
-        except Exception as e:  # noqa: BLE001
-            self.on_status(f"🟡 الترجمة فشلت: {type(e).__name__}")
+                threading.Thread(target=self._translator.warm, daemon=True).start()
+            return self._translator
+
+    def _submit(self, region: str, en: str) -> None:
+        """Two-stage: instant Google line, then the AI line replaces it on the TV."""
+        with self._tlock:
+            self._gen[region] = self._gen.get(region, 0) + 1
+            gen = self._gen[region]
+        tr = self._get_translator()
+        hit = tr.cached(en)
+        if hit:  # repeated line -> instant, best quality
+            self._deliver(region, en, hit, gen, final=True)
             return
-        if self._translator.last_error:
+        if tr.is_ai:
+            self._quick_pool.submit(self._job, region, en, gen, False)
+        self._pool.submit(self._job, region, en, gen, True)
+
+    def _cancel(self, region: str) -> None:
+        with self._tlock:
+            self._gen[region] = self._gen.get(region, 0) + 1
+
+    def _job(self, region: str, en: str, gen: int, final: bool) -> None:
+        tr = self._get_translator()
+        try:
+            ar = tr.translate(en)[0] if final else tr.quick(en)
+        except Exception as e:  # noqa: BLE001
+            if final:
+                self.on_status(f"🟡 الترجمة فشلت: {type(e).__name__}")
+            return
+        if final and tr.last_error:
             self.on_status("🟡 Gemini ما رد — استخدمت Google مؤقتاً")
-        if ar:
-            self.send(config.update_message(self.cfg, region, ar))
+        self._deliver(region, en, ar, gen, final)
+
+    def _deliver(self, region: str, en: str, ar: str, gen: int, final: bool) -> None:
+        with self._tlock:
+            if gen != self._gen.get(region) or not ar:
+                return  # subtitle already changed/cleared
+            if not final and self._done.get(region) == gen:
+                return  # the AI line already arrived first
+            if final:
+                self._done[region] = gen
+        self.send(config.update_message(self.cfg, region, ar))
+        if final:
             self.on_translation(region, en, ar)
 
     def _run(self) -> None:
@@ -148,13 +187,16 @@ class OcrWorker:
                 if not text:
                     st.empty_since = st.empty_since or now
                     if st.sent and now - st.empty_since >= CLEAR_AFTER:
+                        self._cancel(region)
                         self.send({"type": "clear", "region": region})
                         st.sent = ""
                     continue
                 st.empty_since = None
-                if st.stable >= 2 and not similar(text, st.sent):
+                # a finished sentence ("...!", "...?", "...") is sent after ONE read; otherwise wait for 2
+                ready = st.stable >= 2 or (st.stable >= 1 and text.rstrip('"\')').endswith((".", "!", "?", "…")))
+                if ready and not similar(text, st.sent):
                     st.sent = text
-                    self._pool.submit(self._translate_and_send, region, text)
+                    self._submit(region, text)
             self._stop.wait(max(0.0, interval - (time.time() - t0)))
         cap.stop()
         for region in ACTIVE_REGIONS:

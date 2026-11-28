@@ -3,6 +3,7 @@
 AI backends fall back to Google automatically on any error (rate limit, no internet...)."""
 from __future__ import annotations
 
+import http.client
 import json
 import sqlite3
 import threading
@@ -25,11 +26,60 @@ SYSTEM_PROMPT = (
 )
 
 
+class _Pool:
+    """Keep-alive HTTPS connections per host: skips the TLS handshake (saves ~300-800 ms per call)."""
+
+    def __init__(self):
+        self._conns: dict[str, http.client.HTTPSConnection] = {}
+        self._locks: dict[str, threading.Lock] = {}
+        self._guard = threading.Lock()
+
+    def request(self, method: str, url: str, body: bytes | None, headers: dict, timeout: float) -> tuple[int, bytes]:
+        u = urllib.parse.urlsplit(url)
+        host, path = u.netloc, u.path + ("?" + u.query if u.query else "")
+        with self._guard:
+            lock = self._locks.setdefault(host, threading.Lock())
+        with lock:
+            for attempt in (1, 2):
+                conn = self._conns.get(host)
+                if conn is None:
+                    conn = self._conns[host] = http.client.HTTPSConnection(host, timeout=timeout)
+                try:
+                    conn.timeout = timeout
+                    conn.request(method, path, body=body, headers=headers)
+                    r = conn.getresponse()
+                    return r.status, r.read()
+                except (http.client.HTTPException, OSError):
+                    conn.close()
+                    self._conns.pop(host, None)
+                    if attempt == 2:
+                        raise
+        raise RuntimeError("unreachable")
+
+    def warm(self, url: str) -> None:
+        """Open the connection in advance so the first subtitle is fast too."""
+        try:
+            self.request("HEAD", url, None, UA, 5)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+POOL = _Pool()
+
+
+class HttpError(Exception):
+    def __init__(self, code: int, body: bytes):
+        super().__init__(f"HTTP {code}: {body[:200]!r}")
+        self.code = code
+
+
 def _http_json(url: str, body: dict | None = None, headers: dict | None = None, timeout: float = 10):
     data = json.dumps(body).encode() if body is not None else None
     h = {"content-type": "application/json", **UA, **(headers or {})}
-    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8"))
+    status, raw = POOL.request("POST" if data is not None else "GET", url, data, h, timeout)
+    if status >= 400:
+        raise HttpError(status, raw)
+    return json.loads(raw.decode("utf-8"))
 
 
 class GoogleFree:
@@ -38,8 +88,10 @@ class GoogleFree:
     def translate(self, text: str, context: list[str]) -> str:  # noqa: ARG002
         url = ("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q="
                + urllib.parse.quote(text))
-        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=8) as r:
-            data = json.loads(r.read().decode("utf-8"))
+        status, raw = POOL.request("GET", url, None, UA, 8)
+        if status >= 400:
+            raise HttpError(status, raw)
+        data = json.loads(raw.decode("utf-8"))
         return "".join(part[0] for part in data[0] if part and part[0]).strip()
 
 
@@ -81,7 +133,7 @@ class Gemini:
         url = f"{self.BASE}/models/{self.model}:generateContent?key={urllib.parse.quote(self.key)}"
         try:
             data = _http_json(url, body, timeout=12)
-        except urllib.error.HTTPError as e:
+        except HttpError as e:
             if e.code == 400:  # model may not accept thinkingConfig -> retry without it
                 body["generationConfig"].pop("thinkingConfig", None)
                 data = _http_json(url, body, timeout=12)
@@ -100,10 +152,12 @@ class DeepLFree:
     def translate(self, text: str, context: list[str]) -> str:
         body = urllib.parse.urlencode({"text": text, "source_lang": "EN", "target_lang": "AR",
                                        "context": " ".join(context)}).encode()
-        req = urllib.request.Request("https://api-free.deepl.com/v2/translate", data=body,
-                                     headers={"Authorization": f"DeepL-Auth-Key {self.key}"})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return json.loads(r.read().decode("utf-8"))["translations"][0]["text"].strip()
+        status, raw = POOL.request("POST", "https://api-free.deepl.com/v2/translate", body, {
+            **UA, "Authorization": f"DeepL-Auth-Key {self.key}",
+            "content-type": "application/x-www-form-urlencoded"}, 10)
+        if status >= 400:
+            raise HttpError(status, raw)
+        return json.loads(raw.decode("utf-8"))["translations"][0]["text"].strip()
 
 
 class ClaudeApi:
@@ -160,6 +214,29 @@ class Translator:
         with self._lock:
             self._db.execute("INSERT OR REPLACE INTO tr2 VALUES (?,?,?)", (backend, k, ar))
             self._db.commit()
+
+    @property
+    def is_ai(self) -> bool:
+        return self.backend.name != "google"
+
+    def cached(self, text: str) -> str | None:
+        return self._get(self.backend.name, self._key(text))
+
+    def quick(self, text: str) -> str:
+        """Fast literal Google translation (~150 ms), shown while the AI one is on its way."""
+        k = self._key(text)
+        hit = self._get("google", k)
+        if hit:
+            return hit
+        ar = self.fallback.translate(text, [])
+        if ar:
+            self._put("google", k, ar)
+        return ar
+
+    def warm(self) -> None:
+        POOL.warm("https://translate.googleapis.com/")
+        if self.backend.name == "gemini":
+            POOL.warm(Gemini.BASE + "/")
 
     def translate(self, text: str) -> tuple[str, bool]:
         """Returns (arabic, from_cache)."""
