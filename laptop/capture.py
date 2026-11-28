@@ -35,11 +35,9 @@ def find_window(title: str) -> int | None:
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def cb(h, _):
         if user32.IsWindowVisible(h):
-            n = user32.GetWindowTextLengthW(h)
-            if n:
-                buf = ctypes.create_unicode_buffer(n + 1)
-                user32.GetWindowTextW(h, buf, n + 1)
-                if want in buf.value.lower():
+            t = window_title(h)
+            if t:
+                if want in t.lower():
                     found.append(h)
                     return False
         return True
@@ -49,9 +47,10 @@ def find_window(title: str) -> int | None:
 
 
 def window_title(hwnd: int) -> str:
-    n = user32.GetWindowTextLengthW(hwnd)
-    buf = ctypes.create_unicode_buffer(n + 1)
-    user32.GetWindowTextW(hwnd, buf, n + 1)
+    # InternalGetWindowText reads the cached title WITHOUT sending WM_GETTEXT into the other
+    # app (Sony's Remote Play crashes if poked with messages while it is still starting up).
+    buf = ctypes.create_unicode_buffer(512)
+    user32.InternalGetWindowText(hwnd, buf, 512)
     return buf.value
 
 

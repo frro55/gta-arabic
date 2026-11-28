@@ -113,6 +113,18 @@ class RemotePlayHost(QWidget):
         self._release()
 
     # --- internals ---
+    def _settled(self, cand: int | None) -> bool:
+        """Only grab Sony's window after it has been the same, visible and responsive for a few
+        seconds. Moving/resizing it while Sony is still starting makes Sony crash (NullReference)."""
+        import time
+        if not cand or user32.IsHungAppWindow(cand):
+            self._cand, self._cand_since = None, 0.0
+            return False
+        if cand != getattr(self, "_cand", None):
+            self._cand, self._cand_since = cand, time.time()
+            return False
+        return time.time() - self._cand_since >= SETTLE_SECONDS
+
     def _try_embed(self) -> None:
         self._tries += 1
         title = self.cfg.get("window_title", "PS Remote Play")
@@ -121,9 +133,11 @@ class RemotePlayHost(QWidget):
             self.status.setText("⚠️ برنامج سوني طاح عند التشغيل — سكّره وجرّب مرة ثانية")
             return
         h = largest_window(title)
-        if h:
+        if h and self._settled(h):
             self._poll.stop()
             self._embed(h)
+        elif h:
+            self.status.setText("Remote Play يجهز…")
         elif self._tries > 60:
             self._poll.stop()
             self.status.setText("Remote Play ما فتح — جرّب مرة ثانية")
@@ -165,7 +179,8 @@ class RemotePlayHost(QWidget):
             h = None  # popped out / reparented by Sony
         cand = largest_window(title)  # a visible top-level Sony window = not inside us
         if cand and cand != h:
-            self._embed(cand)
+            if self._settled(cand):
+                self._embed(cand)
             return
         if not h and self.hwnd:
             self.hwnd = None
@@ -203,8 +218,11 @@ def _set_long(h: int, idx: int, v: int) -> None:
 
 
 def largest_window(title: str) -> int | None:
-    """Biggest visible top-level window whose title contains `title` (skips tiny helper windows)."""
+    """Biggest visible top-level window whose title contains `title` (skips tiny helper windows).
+    Never sends messages to the other app (see capture.window_title)."""
     from ctypes import wintypes
+
+    from capture import window_title
     best, best_area = None, 120 * 20
     want = title.lower()
 
@@ -212,10 +230,8 @@ def largest_window(title: str) -> int | None:
     def cb(h, _):
         nonlocal best, best_area
         if user32.IsWindowVisible(h):
-            n = user32.GetWindowTextLengthW(h)
-            buf = ctypes.create_unicode_buffer(n + 1)
-            user32.GetWindowTextW(h, buf, n + 1)
-            if want in buf.value.lower() and "ترجمة" not in buf.value:
+            t = window_title(h)
+            if want in t.lower() and "ترجمة" not in t:
                 r = wintypes.RECT()
                 user32.GetWindowRect(h, ctypes.byref(r))
                 area = (r.right - r.left) * (r.bottom - r.top)
@@ -225,6 +241,9 @@ def largest_window(title: str) -> int | None:
 
     user32.EnumWindows(cb, 0)
     return best
+
+
+SETTLE_SECONDS = 3.0
 
 
 class NativeHost(QWidget):
