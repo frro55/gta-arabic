@@ -11,10 +11,10 @@ import numpy as np
 
 import config
 from capture import WindowCapturer, crop_rel
-from ocr import WinOcr, changed, thumb_signature
+from ocr import WinOcr, changed, preprocess_bright, preprocess_otsu, thumb_signature
 from translator import Translator
 
-ACTIVE_REGIONS = ["dialogue"]  # notification + phone come in milestone 4
+ACTIVE_REGIONS = ["dialogue", "notification", "phone"]
 CLEAR_AFTER = 1.0  # seconds of empty region before clearing the TV
 
 
@@ -38,7 +38,7 @@ class OcrWorker:
         self,
         cfg: dict,
         on_status: Callable[[str], None],
-        on_text: Callable[[str, str, np.ndarray], None],
+        on_text: Callable[[str, str, np.ndarray, np.ndarray], None],
         hwnd_provider: Callable[[], int | None] | None = None,
         send: Callable[[dict], None] | None = None,
         on_translation: Callable[[str, str, str], None] | None = None,
@@ -131,7 +131,9 @@ class OcrWorker:
                     except Exception as e:  # noqa: BLE001
                         status(f"🔴 OCR error: {e}")
                         continue
-                    self.on_text(region, text, crop)
+                    o = self.cfg["ocr"]
+                    proc = preprocess_otsu(crop) if o["mode"] == "box" else preprocess_bright(crop, o["bright_min"])
+                    self.on_text(region, text, crop, proc)
                     st.stable = st.stable + 1 if similar(text, st.prev) else 1
                     st.prev = text
                 else:
@@ -152,4 +154,7 @@ class OcrWorker:
         cap.stop()
         for region in ACTIVE_REGIONS:
             self.send({"type": "clear", "region": region})
-        self.on_status("⏹️ متوقف")
+        try:
+            self.on_status("⏹️ متوقف")
+        except RuntimeError:
+            pass  # window already closed

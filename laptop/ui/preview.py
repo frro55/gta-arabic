@@ -86,6 +86,9 @@ class TvPreview(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
         s = self._screen()
+        if getattr(self, "transparent", False):
+            self._paint_boxes(p, t)
+            return
 
         # fake "game" frame: sunset sky + city silhouettes
         path = QPainterPath()
@@ -107,7 +110,9 @@ class TvPreview(QWidget):
             p.drawRect(QRectF(x, s.bottom() - bh, bw, bh))
             x += bw * rnd.uniform(0.9, 1.3)
         p.setClipping(False)
+        self._paint_boxes(p, t)
 
+    def _paint_boxes(self, p: QPainter, t: dict) -> None:
         for region in ("notification", "phone", "dialogue"):
             rc = self.cfg["regions"][region]
             if not rc.get("enabled", True):
