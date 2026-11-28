@@ -5,6 +5,10 @@
   "remoteplay_path": "C:\\Program Files (x86)\\Sony\\PS Remote Play\\RemotePlay.exe",
   "fps": 3,
   "live_tv_preview": true,
+  "ocr": {
+    "mode": "auto",
+    "bright_min": 185
+  },
   "regions": {
     "dialogue": {
       "enabled": true,
@@ -16,10 +20,10 @@
       ],
       "display": {
         "rect": [
-          0.15,
-          0.78,
-          0.7,
-          0.16
+          0.0,
+          0.0053,
+          0.7075,
+          0.9306
         ],
         "fontSize": 32,
         "color": "#FFFFFF",
@@ -28,7 +32,7 @@
       }
     },
     "notification": {
-      "enabled": true,
+      "enabled": false,
       "rect": [
         0.62,
         0.05,
@@ -49,7 +53,7 @@
       }
     },
     "phone": {
-      "enabled": true,
+      "enabled": false,
       "rect": [
         0.62,
         0.3,

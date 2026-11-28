@@ -18,6 +18,7 @@ DEFAULTS: dict = {
     "remoteplay_path": r"C:\Program Files (x86)\Sony\PS Remote Play\RemotePlay.exe",
     "fps": 3,
     "live_tv_preview": False,
+    "ocr": {"mode": "auto", "bright_min": 185},
     # Per region:
     #   rect    = where the English text is read from (relative to the Remote Play picture)
     #   display = where/how the Arabic is drawn on the TV (relative rect + style)

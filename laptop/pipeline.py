@@ -127,7 +127,7 @@ class OcrWorker:
                 if changed(st.sig, sig):
                     st.sig = sig
                     try:
-                        text = ocr.read(crop)
+                        text = ocr.read(crop, self.cfg["ocr"]["mode"], self.cfg["ocr"]["bright_min"])
                     except Exception as e:  # noqa: BLE001
                         status(f"🔴 OCR error: {e}")
                         continue

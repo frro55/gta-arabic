@@ -92,6 +92,7 @@ class MainWindow(QWidget):
         pages = [
             ("⌂   الرئيسية", self._home_page()),
             ("▶   Remote Play", self._remoteplay_page()),
+            ("⌕   قراءة النص", self._read_page()),
             ("Aa   مظهر الترجمة", self._appearance_page()),
             ("▭   التلفزيون", self._tv_page()),
         ]
@@ -106,6 +107,8 @@ class MainWindow(QWidget):
             self.stack.addWidget(pg)
             if i == 0:
                 b.setChecked(True)
+        self.stack.currentChanged.connect(lambda i: self.rp_host.dock(i == 1))
+        self.stack.currentChanged.connect(lambda i: self.nav.buttons()[i].setChecked(True))
         sl.addStretch(1)
         root.addWidget(side)
         root.addWidget(self.stack, 1)
@@ -198,6 +201,12 @@ class MainWindow(QWidget):
         lay.addWidget(title_block("Remote Play", "شاشة البلايستيشن داخل البرنامج — منها ينقرى النص."))
         lay.addWidget(self.rp_host, 1)
         return body
+
+    def _read_page(self) -> QWidget:
+        from ui.read_page import ReadPage
+        self.read_page = ReadPage(self.cfg, self.rp_host.capture_hwnd)
+        self.read_page.changed.connect(lambda: (self._save_timer.start(), self.preview.update() if hasattr(self, "preview") else None))
+        return self.read_page
 
     def _appearance_page(self) -> QWidget:
         self.seg = Segmented([(k, v) for k, v in REGION_NAMES.items()])

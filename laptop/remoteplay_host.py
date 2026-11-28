@@ -68,6 +68,13 @@ class RemotePlayHost(QWidget):
         lay.addWidget(self.stage, 1)
         self.native = NativeHost()
         self.stage.set_child(self.native)
+        # Off-screen 1080p host: keeps Sony's window drawn (and readable) while other pages are open.
+        self.offscreen = NativeHost()
+        self.offscreen.setWindowFlags(Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus)
+        self.offscreen.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.offscreen.show()
+        self._place_offscreen()
+        self.active = self.native
         self._orig_style = 0
         self._orig_exstyle = 0
         self.ocr_line = QLabel("")
@@ -89,8 +96,26 @@ class RemotePlayHost(QWidget):
         return h if h and user32.IsWindow(h) else None
 
     def capture_hwnd(self) -> int | None:
-        """What the OCR should capture: our own host box (exact, DPI-aware), only while it holds Sony's window."""
-        return int(self.native.winId()) if self.source_hwnd() and self.native.hwnd else None
+        """What the OCR captures: the host box currently holding Sony's window (exact, DPI-aware)."""
+        return int(self.active.winId()) if self.source_hwnd() and self.active.hwnd else None
+
+    def dock(self, visible: bool) -> None:
+        """visible=True: show the stream on the Remote Play page; False: keep it in the hidden 1080p host."""
+        target = self.native if visible else self.offscreen
+        h = self.source_hwnd()
+        if target is self.active:
+            return
+        old = self.active
+        self.active = target
+        if h:
+            user32.SetParent(h, int(target.winId()))
+            old.hwnd = None
+            target.hwnd = h
+            target.fit()
+
+    def _place_offscreen(self) -> None:
+        vx, vw = user32.GetSystemMetrics(76), user32.GetSystemMetrics(78)  # virtual screen left/width
+        user32.SetWindowPos(int(self.offscreen.winId()), 1, vx + vw + 300, 0, 1920, 1080, 0x10)  # no activate
 
     def launch(self) -> None:
         if self.source_hwnd():
@@ -110,6 +135,7 @@ class RemotePlayHost(QWidget):
     def shutdown(self) -> None:
         """On app exit: give the Remote Play window back to Windows (keep the stream alive)."""
         self._release()
+        self.offscreen.close()
 
     # --- internals ---
     def _try_embed(self) -> None:
@@ -136,10 +162,10 @@ class RemotePlayHost(QWidget):
         exstyle = self._orig_exstyle & ~(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE)
         _set_long(h, GWL_STYLE, style)
         _set_long(h, GWL_EXSTYLE, exstyle)
-        user32.SetParent(h, int(self.native.winId()))
+        user32.SetParent(h, int(self.active.winId()))
         user32.SetWindowPos(h, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER)
-        self.native.hwnd = h
-        self.native.fit()
+        self.active.hwnd = h
+        self.active.fit()
         self.status.setText("Remote Play شغّال داخل البرنامج ✅")
 
     def _release(self) -> None:
@@ -147,6 +173,7 @@ class RemotePlayHost(QWidget):
         if not h:
             return
         self.native.hwnd = None
+        self.offscreen.hwnd = None
         user32.SetParent(h, None)
         _set_long(h, GWL_STYLE, self._orig_style or (WS_OVERLAPPEDWINDOW | WS_VISIBLE))
         _set_long(h, GWL_EXSTYLE, self._orig_exstyle)
@@ -158,9 +185,12 @@ class RemotePlayHost(QWidget):
         if self.hwnd and not user32.IsWindow(self.hwnd):
             self.hwnd = None
             self.native.hwnd = None
+            self.offscreen.hwnd = None
             self.status.setText("Remote Play انقفل — اضغط تشغيل")
         elif self.hwnd:
-            self.native.fit()  # Sony's app sometimes resizes itself
+            self.active.fit()  # Sony's app sometimes resizes itself
+            if self.active is self.offscreen:
+                self._place_offscreen()
 
 
 # ---- Win32 helpers ----
@@ -227,8 +257,10 @@ class NativeHost(QWidget):
 
     def fit(self) -> None:
         if self.hwnd and user32.IsWindow(self.hwnd):
-            dpr = self.devicePixelRatioF()
-            user32.MoveWindow(self.hwnd, 0, 0, int(self.width() * dpr), int(self.height() * dpr), True)
+            from ctypes import wintypes
+            r = wintypes.RECT()
+            user32.GetClientRect(int(self.winId()), ctypes.byref(r))  # physical pixels
+            user32.MoveWindow(self.hwnd, 0, 0, r.right, r.bottom, True)
 
     def resizeEvent(self, e) -> None:  # noqa: N802
         super().resizeEvent(e)
