@@ -93,12 +93,20 @@ class RemotePlayHost(QWidget):
         """What the OCR captures: the host box currently holding Sony's window (exact, DPI-aware)."""
         return int(self.active.winId()) if self.source_hwnd() and self.active.hwnd else None
 
+    def state(self) -> str:
+        """'on' (inside us) | 'starting' | 'off'."""
+        if self.source_hwnd():
+            return "on"
+        return "starting" if (self._poll.isActive() or sony_running()) else "off"
+
     def launch(self) -> None:
         if self.source_hwnd():
             self.status.setText("Remote Play شغّال ✅")
             return
+        if self._poll.isActive():
+            return  # already starting - never open a second copy
         existing = largest_window(self.cfg.get("window_title", "PS Remote Play"))
-        if not existing:
+        if not existing and not sony_running():
             path = self.cfg.get("remoteplay_path", "")
             if not os.path.exists(path):
                 self.status.setText(f"ما لقيت PS Remote Play في: {path}")
@@ -138,7 +146,7 @@ class RemotePlayHost(QWidget):
             self._embed(h)
         elif h:
             self.status.setText("Remote Play يجهز…")
-        elif self._tries > 60:
+        elif self._tries > 240:  # 2 minutes (Sony + login can be slow)
             self._poll.stop()
             self.status.setText("Remote Play ما فتح — جرّب مرة ثانية")
 
@@ -244,6 +252,17 @@ def largest_window(title: str) -> int | None:
 
 
 SETTLE_SECONDS = 3.0
+
+
+def sony_running() -> bool:
+    """Is any RemotePlay.exe process alive? (so we never start a second copy)."""
+    try:
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq RemotePlay.exe", "/NH"],
+                             capture_output=True, text=True, timeout=3,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        return "RemotePlay.exe" in out
+    except Exception:  # noqa: BLE001
+        return False
 
 
 class NativeHost(QWidget):

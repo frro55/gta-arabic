@@ -68,5 +68,15 @@ QSlider::sub-page:horizontal {{ background: {t['accent']}; border-radius: 2px; }
 QSlider::add-page:horizontal {{ background: {t['sep']}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ width: 20px; height: 20px; margin: -8px 0; border-radius: 10px;
               background: white; border: 1px solid rgba(0,0,0,0.18); }}
+#SideHeader {{ color: {t['secondary']}; font-size: 11px; font-weight: 700; padding: 10px 12px 4px 12px; }}
+#StepNum {{ color: {t['accent']}; font-size: 12px; font-weight: 700; }}
+#Pill {{ background: {t['card']}; border: 1px solid {t['sep']}; border-radius: 12px; padding: 4px 12px;
+         font-size: 12px; }}
+#Footer {{ background: {t['sidebar']}; border-top: 1px solid {t['sep']}; }}
+#Panel {{ background: {t['sidebar']}; border-right: 1px solid {t['sep']}; }}
+#Hint {{ background: {t['card']}; border: 1px solid {t['sep']}; border-radius: 10px; padding: 10px 12px;
+         color: {t['secondary']}; font-size: 12px; }}
+#Huge {{ font-size: 18px; padding: 14px 28px; border-radius: 10px; }}
+#LiveLine {{ font-size: 20px; font-weight: 600; }}
 QToolTip {{ background: {t['card']}; color: {t['label']}; border: 1px solid {t['sep']}; padding: 4px; }}
 """

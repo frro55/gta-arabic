@@ -48,6 +48,7 @@ class OcrWorker:
         self.on_text = on_text  # (region, english, crop) - every OCR result
         self.hwnd_provider = hwnd_provider
         self.send = send or (lambda m: None)
+        self.sending = True  # False = preview only (read but don't translate/send) - used by setup steps
         self.on_translation = on_translation or (lambda r, en, ar: None)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -188,7 +189,8 @@ class OcrWorker:
                     st.empty_since = st.empty_since or now
                     if st.sent and now - st.empty_since >= CLEAR_AFTER:
                         self._cancel(region)
-                        self.send({"type": "clear", "region": region})
+                        if self.sending:
+                            self.send({"type": "clear", "region": region})
                         st.sent = ""
                     continue
                 st.empty_since = None
@@ -196,11 +198,15 @@ class OcrWorker:
                 ready = st.stable >= 2 or (st.stable >= 1 and text.rstrip('"\')').endswith((".", "!", "?", "…")))
                 if ready and not similar(text, st.sent):
                     st.sent = text
-                    self._submit(region, text)
+                    if self.sending:
+                        self._submit(region, text)
+                    else:
+                        st.sent = ""  # preview: nothing sent
             self._stop.wait(max(0.0, interval - (time.time() - t0)))
         cap.stop()
-        for region in ACTIVE_REGIONS:
-            self.send({"type": "clear", "region": region})
+        if self.sending:
+            for region in ACTIVE_REGIONS:
+                self.send({"type": "clear", "region": region})
         try:
             self.on_status("⏹️ متوقف")
         except RuntimeError:
