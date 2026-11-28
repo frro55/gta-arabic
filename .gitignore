@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+laptop/build/
+laptop/dist/
+laptop/*.spec
+laptop/cache.sqlite3
+
+# Android
+tv/.gradle/
+tv/build/
+tv/app/build/
+tv/local.properties
+tv/.idea/
+*.iml
+tv/app/src/main/assets/fonts/*.ttf
+
+# Secrets - never commit
+*.p12
+*.jks
+*.keystore
+keystore/

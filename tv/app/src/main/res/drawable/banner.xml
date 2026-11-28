@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 320x180 TV home banner: dark background + speech bubble with "subtitle" lines -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path android:fillColor="#FF0F1B2D" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#FF1E8E5A" android:pathData="M0,150h320v30h-320z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M70,35h180a20,20 0,0 1,20 20v50a20,20 0,0 1,-20 20h-120l-30,25v-25h-30a20,20 0,0 1,-20 -20v-50a20,20 0,0 1,20 -20z" />
+    <path android:fillColor="#FF1E8E5A" android:pathData="M95,60h130v12h-130z" />
+    <path android:fillColor="#FF0F1B2D" android:pathData="M125,85h100v12h-100z" />
+</vector>
