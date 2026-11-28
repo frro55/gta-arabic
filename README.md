@@ -17,7 +17,7 @@
    git init -b main
    git add .
    git commit -m "Milestone 1"
-   git remote add origin https://github.com/<user>/gta-arabic.git
+   git remote add origin https://github.com/frro55/gta-arabic.git
    git push -u origin main
    ```
 
@@ -38,7 +38,7 @@ git push origin v0.1.0
 ```
 بعد ~5 دقايق يصير الرابط هذا شغّال دايماً (آخر نسخة):
 ```
-https://github.com/<user>/gta-arabic/releases/latest/download/app.apk
+https://github.com/frro55/gta-arabic/releases/latest/download/app.apk
 ```
 
 ## 4) تثبيت التطبيق على التلفزيون
