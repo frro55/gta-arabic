@@ -1,4 +1,4 @@
-﻿"""Free, offline clean-up of English subtitles before translation.
+"""Free, offline clean-up of English subtitles before translation.
 Built from the real translation log of the game (see git history):
 1) repair OCR punctuation slips ('fuckl' -> 'fuck!', 'you:re' -> "you're", 'damn. girl' -> 'damn, girl')
 2) drop sound captions like '[cat meows]'
@@ -41,7 +41,7 @@ SLANG = [
     (r"\boh shit\b", "oh no"), (r"\bholy shit\b", "oh my god"), (r"\bgive a shit\b", "care"),
     (r"\bdon't know shit\b", "don't know anything"), (r"\b(this|that|some) shit\b", r"\1 stuff"),
     (r"\bwent to shit\b", "fell apart"), (r"\bshitty\b", "lousy"), (r"\bi fuck with\b", "I like"),
-    (r"\bdicks\b", "idiots"), (r"\bdick\b", "idiot"), (r"\bshit!", "damn!"), (r"\bshit\b", "crap"), (r"\bpussy-?ass\b", "coward"), (r"\bbitch-?ass\b", "coward"),
+    (r"\bdicks\b", "idiots"), (r"\bdick\b", "idiot"), (r"\bshit!", "damn!"), (r"\bshit\.\.\.", "damn..."), (r"\bshit\b", "stuff"), (r"\bpussy-?ass\b", "coward"), (r"\bbitch-?ass\b", "coward"),
     (r"\bsucks ass\b", "is terrible"), (r"\byo' ass\b", "yourself"), (r"\byour ass\b", "yourself"),
     (r"\bthat ass\b", "yourself"), (r"\bkinda fucked in the head\b", "kind of crazy"),
     # street talk
@@ -99,7 +99,8 @@ OVERRIDES = {
     "oh shit.": "يا ساتر.", "oh shit!": "يا ساتر!", "holy shit!": "يا ساتر!", "nice!": "حلو!", "nice.": "حلو.",
     "sweet.": "حلو.", "sweet!": "حلو!", "cool.": "حلو.", "great.": "ممتاز.", "perfect.": "ممتاز.",
     "morning.": "صباح الخير.", "mornin'.": "صباح الخير.", "night.": "تصبح على خير.",
-    "you're fine.": "انت بخير.", "be patient.": "اصبر.", "i'm done.": "خلاص، طفشت.", "whatever.": "مو فارقة.",
+    "true.": "صح.", "true!": "صح!", "shit...": "تبًا...", "uh-oh...": "أوه لا...", "nope.": "لا.",
+    "yes, sir.": "حاضر يا سيدي.", "got it.": "فهمت.", "understood.": "مفهوم.", "you're fine.": "انت بخير.", "be patient.": "اصبر.", "i'm done.": "خلاص، طفشت.", "whatever.": "مو فارقة.",
     "babe...": "حبيبي...", "baby.": "حبيبي.", "honey.": "عزيزي.", "uh huh.": "إيه.", "uh huh..": "إيه..",
     "ugh.": "أفّ.", "ugh..": "أفّ..", "ah.": "آه.", "ahh.": "آه.", "ooh.": "أوه.", "wow.": "واو.", "woo!": "ووو!",
 }
@@ -154,6 +155,9 @@ _TOKEN = re.compile(r"^([^A-Za-z']*)([A-Za-z][A-Za-z']*)([^A-Za-z']*)$")
 def repair_punctuation(text: str) -> str:
     text = _SOUND.sub(" ", text)
     text = re.sub(r"\btyping\.*\s*$", "", text, flags=re.I)  # phone chat "typing..." indicator
+    # phone call/chat leftovers: caller name + timer ("dunk 00:17", "dunk ooo", "dunk 000 hey")
+    text = re.sub(r"\s+[A-Za-z']+\s+(?:[oO0]{2,3}[a-zA-Z0-9]?|\d{1,2}:\d{1,2})\s*$", "", text)
+    text = re.sub(r"^[A-Za-z']+\s+(?:[oO0]{3}|\d{1,2}:\d{1,2})\s+", "", text)
     text = re.sub(r"(?<=[A-Za-z]):(?=[A-Za-z])", "'", text)          # you:re -> you're
     text = re.sub(r"(?<=[A-Za-z]);(?=\s)", ",", text)                  # word; word -> word, word
     text = re.sub(r"(?<=[a-z])[.:]\s+(?=[a-z])", ", ", text)           # damn. girl -> damn, girl

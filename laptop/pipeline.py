@@ -16,7 +16,8 @@ from ocr import WinOcr, changed, preprocess_bright, preprocess_otsu, thumb_signa
 from translator import Translator
 
 ACTIVE_REGIONS = ["dialogue", "notification", "phone"]
-CLEAR_AFTER = 1.0  # seconds of empty region before clearing the TV
+CLEAR_AFTER = 1.0
+JUNK_GRACE = 2.5  # seconds of junk-only reads before we treat the region as empty  # seconds of empty region before clearing the TV
 
 
 def similar(a: str, b: str, th: float = 0.88) -> bool:
@@ -32,6 +33,7 @@ class _RegionState:
         self.stable = 0         # consecutive similar reads
         self.sent = ""          # last English text sent to TV
         self.empty_since: float | None = None
+        self.junk_since: float | None = None
 
 
 class OcrWorker:
@@ -53,8 +55,8 @@ class OcrWorker:
         self.on_translation = on_translation or (lambda r, en, ar: None)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._pool = ThreadPoolExecutor(max_workers=2)
-        self._quick_pool = ThreadPoolExecutor(max_workers=2)
+        self._pools = {r: (ThreadPoolExecutor(max_workers=1), ThreadPoolExecutor(max_workers=1))
+                       for r in ("dialogue", "notification", "phone")}
         self._tlock = threading.Lock()
         self._gen: dict[str, int] = {}
         self._done: dict[str, int] = {}
@@ -69,6 +71,8 @@ class OcrWorker:
         if self.running:
             return
         self._stop.clear()
+        textfix.warm()  # load the dictionary now, not on the first subtitle
+        threading.Thread(target=self._get_translator, daemon=True).start()  # open the connection now too
         self._thread = threading.Thread(target=self._run, name="ocr", daemon=True)
         self._thread.start()
 
@@ -95,15 +99,19 @@ class OcrWorker:
         if hit:  # repeated line -> instant, best quality
             self._deliver(region, en, hit, gen, final=True)
             return
+        final_pool, quick_pool = self._pools[region]
         if tr.is_ai:
-            self._quick_pool.submit(self._job, region, en, gen, False)
-        self._pool.submit(self._job, region, en, gen, True)
+            quick_pool.submit(self._job, region, en, gen, False)
+        final_pool.submit(self._job, region, en, gen, True)
 
     def _cancel(self, region: str) -> None:
         with self._tlock:
             self._gen[region] = self._gen.get(region, 0) + 1
 
     def _job(self, region: str, en: str, gen: int, final: bool) -> None:
+        with self._tlock:
+            if gen != self._gen.get(region):
+                return  # the subtitle already changed while this waited - skip the network call
         tr = self._get_translator()
         try:
             ar = tr.translate(en)[0] if final else tr.quick(en)
@@ -180,8 +188,17 @@ class OcrWorker:
                     o = self.cfg["ocr"]
                     proc = preprocess_otsu(crop) if o["mode"] == "box" else preprocess_bright(crop, o["bright_min"])
                     if text and textfix.is_junk(text):
-                        text = ""  # HUD/menu label or OCR garbage - never translate it
-                    self.on_text(region, text, crop, proc)
+                        # HUD/menu label or a bad OCR read: never translate it, and DON'T wipe the
+                        # subtitle already on the TV - just ignore this read (a few seconds of only
+                        # junk means the subtitle is really gone).
+                        self.on_text(region, "", crop, proc)
+                        st.junk_since = st.junk_since or now
+                        if now - st.junk_since < JUNK_GRACE:
+                            continue
+                        text = ""
+                    else:
+                        st.junk_since = None
+                        self.on_text(region, text, crop, proc)
                     st.stable = st.stable + 1 if similar(text, st.prev) else 1
                     st.prev = text
                 else:
