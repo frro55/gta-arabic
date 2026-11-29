@@ -164,6 +164,7 @@ class MainWindow(QWidget):
         self.bridge.ocr_text.connect(self._on_ocr_text)
         self.bridge.translated.connect(self._on_translated)
 
+        keep_awake(True)  # no sleep / screen-off while open: sleep kills Wi-Fi and Remote Play
         self.hotkey = GlobalHotkey()
         self.hotkey.triggered.connect(self._toggle_translation)
         self._refresh = QTimer(self, interval=500, timeout=self._refresh_status)
@@ -645,6 +646,7 @@ class MainWindow(QWidget):
     def closeEvent(self, e) -> None:  # noqa: N802
         config.save(self.cfg)
         self.hotkey.stop()
+        keep_awake(False)
         self.worker.stop()
         self.client.close()
         self.overlay.close()
@@ -652,7 +654,20 @@ class MainWindow(QWidget):
         super().closeEvent(e)
 
 
+def keep_awake(on: bool) -> None:
+    """Tell Windows not to sleep or turn the screen off (like a video player). Nobody touches the
+    laptop while playing on the TV, so Modern Standby would otherwise cut Wi-Fi and Remote Play."""
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x00000001, 0x00000002
+    flags = ES_CONTINUOUS | (ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED if on else 0)
+    ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(flags))
+
+
 def main() -> None:
+    import faulthandler
+    try:  # if the app ever crashes hard, the reason ends up in crash.log
+        faulthandler.enable(open(config.BASE_DIR / "crash.log", "a", encoding="utf-8"), all_threads=True)
+    except OSError:
+        pass
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setLayoutDirection(Qt.RightToLeft)

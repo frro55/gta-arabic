@@ -24,3 +24,4 @@ keystore/
 
 # local settings (may contain API keys)
 laptop/config.json
+laptop/crash.log
