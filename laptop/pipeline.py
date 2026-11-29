@@ -10,6 +10,7 @@ from typing import Callable
 import numpy as np
 
 import config
+import textfix
 from capture import WindowCapturer, crop_rel
 from ocr import WinOcr, changed, preprocess_bright, preprocess_otsu, thumb_signature
 from translator import Translator
@@ -178,6 +179,8 @@ class OcrWorker:
                         continue
                     o = self.cfg["ocr"]
                     proc = preprocess_otsu(crop) if o["mode"] == "box" else preprocess_bright(crop, o["bright_min"])
+                    if text and textfix.is_junk(text):
+                        text = ""  # HUD/menu label or OCR garbage - never translate it
                     self.on_text(region, text, crop, proc)
                     st.stable = st.stable + 1 if similar(text, st.prev) else 1
                     st.prev = text

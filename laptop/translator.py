@@ -199,7 +199,7 @@ class Translator:
         self.history: deque[str] = deque(maxlen=4)
         self._lock = threading.Lock()
         self._db = sqlite3.connect(str(BASE_DIR / "cache.sqlite3"), check_same_thread=False)
-        self._db.execute("CREATE TABLE IF NOT EXISTS tr3 (backend TEXT, src TEXT, ar TEXT, PRIMARY KEY(backend, src))")
+        self._db.execute("CREATE TABLE IF NOT EXISTS tr4 (backend TEXT, src TEXT, ar TEXT, PRIMARY KEY(backend, src))")
         self._db.commit()
 
     @staticmethod
@@ -208,12 +208,12 @@ class Translator:
 
     def _get(self, backend: str, k: str) -> str | None:
         with self._lock:
-            row = self._db.execute("SELECT ar FROM tr3 WHERE backend=? AND src=?", (backend, k)).fetchone()
+            row = self._db.execute("SELECT ar FROM tr4 WHERE backend=? AND src=?", (backend, k)).fetchone()
         return row[0] if row else None
 
     def _put(self, backend: str, k: str, ar: str) -> None:
         with self._lock:
-            self._db.execute("INSERT OR REPLACE INTO tr3 VALUES (?,?,?)", (backend, k, ar))
+            self._db.execute("INSERT OR REPLACE INTO tr4 VALUES (?,?,?)", (backend, k, ar))
             self._db.commit()
 
     @property
@@ -225,6 +225,9 @@ class Translator:
 
     def quick(self, text: str) -> str:
         """Fast literal Google translation (~150 ms), shown while the AI one is on its way."""
+        fixed = textfix.override(text)
+        if fixed:
+            return fixed
         k = self._key(text)
         hit = self._get("google", k)
         if hit:
@@ -242,6 +245,10 @@ class Translator:
 
     def translate(self, text: str) -> tuple[str, bool]:
         """Returns (arabic, from_cache)."""
+        fixed = textfix.override(text)
+        if fixed:
+            self.history.append(text)
+            return fixed, True
         k = self._key(text)
         hit = self._get(self.backend.name, k)
         if hit:
